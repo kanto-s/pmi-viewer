@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v854</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v855</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -26852,7 +26852,8 @@ pmi._lineFarPoint = null;
           }
         }
         // (5) それでも近すぎる注記は、指示線を伸ばしてよいので、指す点のまわりの空いている所へ置き直す(まっすぐな指示線)
-        if ((!best || best.k >= 300) && e.p.category !== 'weld') {
+        // v855: 種類ごとの四角形に並べたときは、この置き直しはしない(注記がモデルの内側へ移って、四角形の並びが崩れ、ほかの記号と重なっていた)
+        if ((!best || best.k >= 300) && e.p.category !== 'weld' && !X.ring) {
           const O = e.O, w = e.R.x1 - e.R.x0, h = e.R.y1 - e.R.y0;
           for (let r = 30; r < Math.max(120, m.len * SA_NEAR_LONG + 30) && performance.now() < T_END; r += 12) {
             if (best && best.k < 300 && r > best.len + 24) break;
@@ -28254,8 +28255,36 @@ pmi._lineFarPoint = null;
     const bw = (b) => b.x1 - b.x0, bh = (b) => b.y1 - b.y0;
     const depth = (arr) => { let tb = 0, lr = 0; for (const it of arr) for (const v of G.get(it)) { tb = Math.max(tb, bh(v.gb)); lr = Math.max(lr, bw(v.gb)); } return { tb, lr }; };
     const dW = depth(W), dN = depth(N);
-    const R1 = { x0: mb.x0 - GAP1, x1: mb.x1 + GAP1, y0: mb.y0 - GAP1, y1: mb.y1 + GAP1 };
-    const R2 = W.length ? { x0: R1.x0 - dW.lr - GAP2, x1: R1.x1 + dW.lr + GAP2, y0: R1.y0 - dW.tb - GAP2, y1: R1.y1 + dW.tb + GAP2 } : R1;
+    // v855: 四角形の辺に、並べる記号が全部入る場所(等間隔の置き場所)がいくつあるかを数える(placeRing の置き場所づくりと同じ数え方)
+    //  これまでは、溶接記号の四角形(モデルのすぐ外側)に場所が足りないと、溶接記号が1つも並べられず、前の位置のまま残って
+    //  注記や別の溶接記号と重なっていた(80Aのサブアセンブリなど、溶接記号が21個あるとき)
+    const ringCap = (arr, R, dp) => {
+      if (!arr.length) return 0;
+      const w = R.x1 - R.x0, h = R.y1 - R.y0;
+      if (!(w > 0 && h > 0)) return 0;
+      const sides = [{ k: 'T', len: w }, { k: 'R', len: h }, { k: 'B', len: w }, { k: 'L', len: h }];
+      const posOf = (s, t) => s.k === 'T' ? { x: R.x0 + t, y: R.y0 } : s.k === 'R' ? { x: R.x1, y: R.y0 + t } : s.k === 'B' ? { x: R.x1 - t, y: R.y1 } : { x: R.x0, y: R.y1 - t };
+      const alongOf = (it, s) => Math.max(...G.get(it).map((v) => (s.k === 'T' || s.k === 'B') ? bw(v.gb) : bh(v.gb)));
+      let n = 0;
+      for (const s of sides) {
+        const avg = arr.reduce((t, it) => t + alongOf(it, s), 0) / arr.length;
+        const pitch = avg + SP, cnt = Math.max(0, Math.floor((s.len + SP) / pitch));
+        const off = (s.len - cnt * pitch + SP) / 2;
+        const dep = (s.k === 'T' || s.k === 'B') ? dp.tb : dp.lr;
+        for (let k = 0; k < cnt; k++) {
+          const t = off + pitch * k + avg / 2, B = posOf(s, t), hw = avg / 2;
+          const bx = s.k === 'T' ? { x0: B.x - hw, x1: B.x + hw, y0: B.y - dep, y1: B.y } : s.k === 'B' ? { x0: B.x - hw, x1: B.x + hw, y0: B.y, y1: B.y + dep } : s.k === 'L' ? { x0: B.x - dep, x1: B.x, y0: B.y - hw, y1: B.y + hw } : { x0: B.x, x1: B.x + dep, y0: B.y - hw, y1: B.y + hw };
+          if ((banned || []).some((b) => b.y0 > -1e3 && ovR(bx, b, 2))) continue;
+          n++;
+        }
+      }
+      return n;
+    };
+    const grow = (R, e) => ({ x0: R.x0 - e, x1: R.x1 + e, y0: R.y0 - e, y1: R.y1 + e });
+    // 場所が足りないときは、四角形を少しずつ外へ広げて、全部入る大きさにする(広げた分は、下の「画面に入らないときはモデルを小さく映す」で調整する)
+    const fitRing = (arr, R, dp) => { if (!arr.length) return R; let e = 0; while (e < 4000 && ringCap(arr, grow(R, e), dp) < arr.length) e += 6; return grow(R, e); };
+    const R1 = fitRing(W, { x0: mb.x0 - GAP1, x1: mb.x1 + GAP1, y0: mb.y0 - GAP1, y1: mb.y1 + GAP1 }, dW);
+    const R2 = fitRing(N, W.length ? { x0: R1.x0 - dW.lr - GAP2, x1: R1.x1 + dW.lr + GAP2, y0: R1.y0 - dW.tb - GAP2, y1: R1.y1 + dW.tb + GAP2 } : R1, dN);
     const outer = N.length ? { x0: R2.x0 - dN.lr, x1: R2.x1 + dN.lr, y0: R2.y0 - dN.tb, y1: R2.y1 + dN.tb } : { x0: R1.x0 - dW.lr, x1: R1.x1 + dW.lr, y0: R1.y0 - dW.tb, y1: R1.y1 + dW.tb };
     // 画面に入らないときは、モデルを小さく映す
     {
@@ -29482,11 +29511,14 @@ pmi._lineFarPoint = null;
               const fr = r.needK / Math.min((Vq.r - Vq.l) / mw, (Vq.b - Vq.t) / mh) * 0.995;
               if (refit(fr, false)) return;
             }
+            // v855: 注記と溶接記号の四角形が両方とも画面に入りきらない(モデルを小さくしきれない)ときは、画面の端に寄せて重ねるのをやめ、
+            //  種類ごとに分けて出す(注記だけ→「溶接記号」ボタンで溶接記号だけ)。記号どうしが重なって読めないのを防ぐ
+            if (r.needK && items.some((it) => it.p.category === 'weld') && items.some((it) => it.p.category !== 'weld') && lcSplit(items)) return;
             if (r.needK) { // 小さくしきれないときは、そのまま(はみ出した所は画面の端に寄せる)で並べ直す
               const r2 = saTypeRectLayout(items, { V: { l: -1e5, r: 1e5, t: -1e5, b: 1e5 }, mGrid, GW, GH, CS, mb: { x0: mx0q, x1: mx1q, y0: my0q, y1: my1q }, banned, mvp });
-              if (r2.pick) { applyLcPick(r2.pick, false); return; }
+              if (r2.pick) { applyLcPick(r2.pick, false, true); return; }
             }
-            if (r.pick) { applyLcPick(r.pick, false); return; }
+            if (r.pick) { applyLcPick(r.pick, false, true); return; }
           }
           // v834: 置き場所探しはコマをまたいで少しずつ進める(1コマ約8ms)。探している間は、回していたときと同じ並び
           //  (記号を並べた位置のまま、指示線がモデルについていく)を出し続け、画面が止まらないようにする。
@@ -29579,7 +29611,7 @@ pmi._lineFarPoint = null;
             return;
           }
           // v817(案2-B): 並べた結果を出す(partial: 探している途中の一番よい並び。置けなかった記号は出さずに、次のコマ以降も探し続ける)
-          function applyLcPick(P, partial) {
+          function applyLcPick(P, partial, ring) { // v855: ring = 種類ごとの四角形に並べた結果
             for (let i = 0; i < items.length; i++) {
               const it = items[i], q = P[i];
               if (!q) { const a = window.__saAbsC && window.__saAbsC.get(it.p.id); if (a && !window.__lcShowPartial && !partial) { it.C = { x: a.x, y: a.y }; it.S = it.C; it._eBend = null; it._ePort = null; } else it.C = null; continue; } // 置けなかった記号は、前に置いた位置のまま(出さないよりよい)
@@ -29589,7 +29621,7 @@ pmi._lineFarPoint = null;
               else { it._ePort = q.port; }
               it._sd = q.port || (q.u.x >= 0 ? 'R' : 'L');
             }
-            if (!partial) { try { saSpreadNearLeaders(items, { G: mGrid, GW, GH, CS, V: Vq, dimRects }); } catch (e) { console.warn('saSpreadNearLeaders', e); } } // v844
+            if (!partial) { try { saSpreadNearLeaders(items, { G: mGrid, GW, GH, CS, V: Vq, dimRects, ring: !!ring }); } catch (e) { console.warn('saSpreadNearLeaders', e); } } // v844
             for (const it of items) { it.bend = it._eBend || null; it.kind = 'B'; it._ap = it.S; it._portSd = it.knee ? null : it._ePort; it._gSide = it._ePort; if (it._wdir === undefined) it._wdir = null; }
             window.__lcPlan = items.map((it, i) => { const q = P[i]; return q ? { id: it.p.id, cat: it.p.category[0], segs: q.segs.map((s) => [s[0].x, s[0].y, s[1].x, s[1].y].map(Math.round)) } : null; });
             if (!partial) { window.__lcDoneT = performance.now(); window.__lcFirstTg = tg; window.__lcLastPx = st.px; }
