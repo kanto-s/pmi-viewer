@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v853</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v854</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -26089,8 +26089,8 @@ pmi._lineFarPoint = null;
         const a = P[k], b = P[k + 1], L = Math.hypot(b.x - a.x, b.y - a.y), ns = Math.max(1, Math.ceil(L / 2));
         for (let t = 0; t <= ns; t++) {
           const x = a.x + (b.x - a.x) * t / ns, y = a.y + (b.y - a.y) * t / ns;
+          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ) // v854: 軽い判定を先に(どちらも飛ばすだけなので結果は同じ)
           if (Math.hypot(x - Oa.x, y - Oa.y) < ex || Math.hypot(x - Ob.x, y - Ob.y) < ex) continue;
-          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ)
           for (let m = 0; m + 1 < PF.length; m++) { const c = PF[m], d = PF[m + 1], vx = d.x - c.x, vy = d.y - c.y, l2 = vx * vx + vy * vy; let u = l2 ? ((x - c.x) * vx + (y - c.y) * vy) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u; const dx = x - c.x - vx * u, dy = y - c.y - vy * u; if (dx * dx + dy * dy < SA_NEAR_PX * SA_NEAR_PX) { n += L / ns; break; } }
         }
       }
@@ -26763,8 +26763,8 @@ pmi._lineFarPoint = null;
         const a = P[k], b = P[k + 1], L = Math.hypot(b.x - a.x, b.y - a.y), ns = Math.max(1, Math.ceil(L / 2));
         for (let t = 0; t <= ns; t++) {
           const x = a.x + (b.x - a.x) * t / ns, y = a.y + (b.y - a.y) * t / ns;
+          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ) // v854: 軽い判定を先に(どちらも飛ばすだけなので結果は同じ)
           if (Math.hypot(x - Oa.x, y - Oa.y) < ex || Math.hypot(x - Ob.x, y - Ob.y) < ex) continue;
-          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ)
           for (let m = 0; m + 1 < PF.length; m++) { const c = PF[m], d = PF[m + 1], vx = d.x - c.x, vy = d.y - c.y, l2 = vx * vx + vy * vy; let u = l2 ? ((x - c.x) * vx + (y - c.y) * vy) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u; const dx = x - c.x - vx * u, dy = y - c.y - vy * u; if (dx * dx + dy * dy < SA_NEAR_PX * SA_NEAR_PX) { n += L / ns; break; } }
         }
       }
@@ -26988,14 +26988,14 @@ pmi._lineFarPoint = null;
     const key = keyBase + '|g|' + saZoom.toFixed(4) + '|' + (c.fixedAssign ? 'fa' : '-') + '|' + (c.allowTierShrink ? 1 : 0) + '|' + c.fGrow + '|' + (c.noShrinkX ? 1 : 0) + '|' + JSON.stringify(window.__ePlan || null) + '|' + (window.__eMemo ? window.__eMemo.vkey + ':' + window.__eMemo.zoom : '-');
     let job = window.__lcJob;
     if (job && job.grp && job.key === key) {
-      if (!lcJobStep(job, 10)) return SA_GRP_PENDING;
+      if (!lcJobStep(job, lcSliceNow())) return SA_GRP_PENDING;
       window.__lcJob = null; return job.res;
     }
     if (job) window.__lcJob = null; // 条件が変わったので、前の探し方は捨てる
     job = { grp: true, key, light: true, paused: 0, yAt: null, res: null, done: false, X: {} };
     const SY = () => !!(job.X.__slice && __perf.now() > job.X.__slice.until);
     job.gen = saGroupedLayoutGen(c, SY, () => (saVt += SA_Q)); // v840
-    if (!lcJobStep(job, 10)) { window.__lcJob = job; return SA_GRP_PENDING; }
+    if (!lcJobStep(job, lcSliceNow())) { window.__lcJob = job; return SA_GRP_PENDING; }
     return job.res;
   }
   function saGroupedLayout(c) { const g = saGroupedLayoutGen(c, null, null); let r = g.next(); while (!r.done) r = g.next(); return r.value; }
@@ -28225,11 +28225,12 @@ pmi._lineFarPoint = null;
     // v851: modelHit と同じ値。ただし途中の値で tooBad(値) が真になったら(それ以上数えても選ばれないので)null を返す
     const modelHitBelow = (A, S, tooBad) => {
       const L = Math.hypot(S.x - A.x, S.y - A.y); if (L < 1) return tooBad(0) ? null : 0;
-      const ux = (S.x - A.x) / L, uy = (S.y - A.y) / L;
-      let s = 0; while (s < L && onG(A.x + ux * s, A.y + uy * s)) s += 2;
+      const ux = (S.x - A.x) / L, uy = (S.y - A.y) / L, ax = A.x, ay = A.y;
+      // v854: onG を中に書き下した(計算式・結果は同じ。一斉表示の並べ方探しで何十万回も呼ばれるため)
+      let s = 0; for (; s < L; s += 2) { const gx = Math.floor((ax + ux * s) / CS), gy = Math.floor((ay + uy * s) / CS); if (!(gx >= 0 && gy >= 0 && gx < GW && gy < GH && mGrid[gy * GW + gx] === 1)) break; }
       const exitPen = s; let hit = 0;
       if (tooBad(hit + exitPen * 0.5)) return null;
-      for (; s < L - 2; s += 2) if (onG(A.x + ux * s, A.y + uy * s)) { hit += 2; if (tooBad(hit + exitPen * 0.5)) return null; }
+      for (; s < L - 2; s += 2) { const gx = Math.floor((ax + ux * s) / CS), gy = Math.floor((ay + uy * s) / CS); if (gx >= 0 && gy >= 0 && gx < GW && gy < GH && mGrid[gy * GW + gx] === 1) { hit += 2; if (tooBad(hit + exitPen * 0.5)) return null; } }
       return hit + exitPen * 0.5;
     };
     const GAP1 = 16, GAP2 = 18, SP = 8, PAD = 6;
@@ -28318,7 +28319,10 @@ pmi._lineFarPoint = null;
       if (!as) return null;
       // 入れ替えで、指示線どうしの交差(と、外側の四角形では内側の指示線との交差)を減らす
       {
-        const segXq = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+        const segXq = (a, b, c, d) => {
+          // v854: 2本の線分の範囲(外接矩形)が離れていれば交差しないので、先に除く(結果は同じ。入れ替えの判定で何十万回も呼ばれるため)
+          if ((a.x < b.x ? b.x : a.x) < (c.x < d.x ? c.x : d.x) || (c.x < d.x ? d.x : c.x) < (a.x < b.x ? a.x : b.x) || (a.y < b.y ? b.y : a.y) < (c.y < d.y ? c.y : d.y) || (c.y < d.y ? d.y : c.y) < (a.y < b.y ? a.y : b.y)) return false;
+          const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
         const used = new Int32Array(slots.length).fill(-1); for (let i = 0; i < as.length; i++) used[as[i]] = i;
         const xOf = (i, j, k, l) => segXq(slots[j].B, bestA[i][j], slots[l].B, bestA[k][l]) ? 1 : 0;
         const xItem = (i, j, skip) => { let x = 0; for (let k = 0; k < as.length; k++) if (k !== i && k !== skip) x += xOf(i, j, k, as[k]); return x; };
@@ -28390,7 +28394,9 @@ pmi._lineFarPoint = null;
       return out;
     };
     const shrink0 = (R, m) => ({ x0: R.x0 + m, x1: R.x1 - m, y0: R.y0 + m, y1: R.y1 - m });
-    const segX = (a, b, c, d) => { const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
+    const segX = (a, b, c, d) => {
+      if ((a.x < b.x ? b.x : a.x) < (c.x < d.x ? c.x : d.x) || (c.x < d.x ? d.x : c.x) < (a.x < b.x ? a.x : b.x) || (a.y < b.y ? b.y : a.y) < (c.y < d.y ? c.y : d.y) || (c.y < d.y ? d.y : c.y) < (a.y < b.y ? a.y : b.y)) return false; // v854: 範囲が離れていれば交差しない(結果は同じ)
+      const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; };
     const inW = placeRing(W, R1, null, dW) || [];
     const wl = inW.map((e) => ({ R: shrink0(e.R, 1), S: e.S, A: e.A }));
     const inN = placeRing(N, R2, (a, B) => { let c = 0; for (const w of wl) { if (segTouchesRect(B, a, w.R, -2)) c += 1500; if (segX(B, a, w.S, w.A)) c += 600; } return c; }, dN) || [];
@@ -28908,6 +28914,10 @@ pmi._lineFarPoint = null;
   const LC_SLICE_MS = 40, LC_SLICE_PENDING_MS = 150;
   // v835: 探している間(見た目が変わらない間)は、コマの描画を省いて探すことだけを進める。そのときの1コマの探す時間
   const LC_SLICE_IDLE_MS = 30;
+  // v854: 「最初に一斉表示を押してからPMIが出るまで時間が掛かりすぎる」。押した直後の「計算中」(記号を隠して置き場所を探している間)は、
+  //  描画するコマでも1コマ LC_SLICE_PENDING_MS まで探す(これまでは描画するコマでは10msずつしか進めず、そのたびにモデル全体を描き直していたので、
+  //  大きなモデルほど何コマも待たされていた)。探す手順・時計(saVt)は同じなので、並びの結果は変わらない。回している間などは従来どおり10ms
+  function lcSliceNow() { return document.body.classList.contains('sa-pending') ? LC_SLICE_PENDING_MS : 10; }
   function lcJobStep(job, sliceMs) {
     if (job.done) return true; // 探し終わっている(結果は次の描画で使う)
     const t = __perf.now(); // v840: 区切りは本当の時刻
@@ -28919,11 +28929,57 @@ pmi._lineFarPoint = null;
     job.yAt = __perf.now();
     return false;
   }
+  // v854: 溶接記号の両方の向きの大きさ・折れ点を、全部まとめて測る(perimeterMatchLayout の中の1つずつの測り方と同じ中身)
+  function saBatchMeasureWeldDirs(allScreenPmis) {
+    const gk = saZoom.toFixed(3) + '|' + weldNotationScale();
+    const recs = [];
+    for (const p of allScreenPmis) {
+      if (p.category !== 'weld' || !p.weldSym || p.asRecorded || !p._screen || p._noModelLeader) continue;
+      if (p._dirGeo && p._dirGeo.key === gk) continue;
+      if (!isCategoryVisible(p) || tableGridAxes(p)) continue;
+      const el = markerEls.get(p.id);
+      if (!el || el.style.display === 'none') continue;
+      const wtag = el.querySelector('.weld-notation');
+      if (!wtag) { p._dirGeo = { key: gk, d: null }; continue; }
+      recs.push({ p, el, wtag, d0: p._weldDir, sx0: p._screen ? p._screen.x : null, left0: el.style.left, sh0: p._weldShiftY, sp0: p._weldShiftPx, res: {} });
+    }
+    const meas = (r) => {
+      const p = r.p, el = r.el;
+      const tag = el.querySelector('.pmi-tag'), ic = el.querySelector('.pmi-weld-icon');
+      if (!tag || !ic || !ic.dataset.kneeFx) return null;
+      const gg = measureTagCenterOffsetRaw(p);
+      const tr = tag.getBoundingClientRect(), ir = ic.getBoundingClientRect(), cx = (tr.left + tr.right) / 2, cy = (tr.top + tr.bottom) / 2;
+      const kx = ir.left + ir.width * parseFloat(ic.dataset.kneeFx) - cx, ky = ir.top + ir.height * parseFloat(ic.dataset.kneeFy) - cy;
+      const u = { l: tr.left, r: tr.right, t: tr.top, b: tr.bottom };
+      for (const e2 of el.querySelectorAll('svg, svg *, .pmi-tag *')) { const r2 = e2.getBoundingClientRect(); if (!(r2.width > 0 || r2.height > 0)) continue; u.l = Math.min(u.l, r2.left); u.r = Math.max(u.r, r2.right); u.t = Math.min(u.t, r2.top); u.b = Math.max(u.b, r2.bottom); }
+      if (!isFinite(kx) || !isFinite(ky) || !(gg && gg.w > 0)) return null;
+      return { g: gg, kx, ky, gb: { x0: u.l - cx - 2, x1: u.r - cx + 2, y0: u.t - cy - 4 - 6, y1: u.b - cy + 4 + 6 } };
+    };
+    try {
+      for (const r of recs) { r.p._weldShiftY = 0; r.p._weldShiftPx = 0; } // 外周に並べたときは上下のずらしをしないので、ずらさない形で測る
+      for (const dd of [1, -1]) {
+        for (const r of recs) { r.p._weldDir = dd; renderWeldNotationTag(r.wtag, r.p); } // 全部を同じ向きで描いてから
+        for (const r of recs) { try { r.res[dd] = meas(r); } catch (e) { r.res[dd] = null; } } // まとめて測る(配置計算は1回)
+      }
+    } finally {
+      for (const r of recs) {
+        const p = r.p;
+        p._weldDir = r.d0; p._weldShiftY = r.sh0; p._weldShiftPx = r.sp0; renderWeldNotationTag(r.wtag, p);
+        if (r.sx0 != null) p._screen.x = r.sx0; r.el.style.left = r.left0;
+      }
+    }
+    for (const r of recs) {
+      let dirGeo = null;
+      const a = r.res[1], b = r.res[-1];
+      if (a && b) { const L = a.kx <= b.kx ? 1 : -1; dirGeo = { L: Object.assign({ dir: L }, r.res[L]), R: Object.assign({ dir: -L }, r.res[-L]) }; }
+      r.p._dirGeo = { key: gk, d: dirGeo };
+    }
+  }
   // v835: 一斉表示で文字の大きさを変えたあとの溶接記号の測り直し(全部で約0.2秒)を、1コマ PM_MEAS_BUDGET_MS までに分ける
   const PM_MEAS_BUDGET_MS = 25;
   function perimeterMatchLayout(allScreenPmis, mvp) {
     if (!showAllAtOnce) return;
-    let pmMeasT0 = null, pmMeasDeferred = false;
+    let pmMeasT0 = null, pmMeasDeferred = false; const pmBatch = []; // v854: まとめて測る溶接記号
     const pmlTok = {}; // v835: このコマ(この呼び出し)の印
     const T0 = performance.now(), moving = isUserViewMoving(T0);
     const cw = cvSize().w, ch = cvSize().h, cr0 = cvRect();
@@ -28931,6 +28987,11 @@ pmi._lineFarPoint = null;
     if (moving) perimFullSinceMove = false; // v634
     // 対象のPMI
     const items = [];
+    // v854: 「最初に一斉表示を押してからPMIが出るまで時間が掛かりすぎる」。溶接記号の両方の向きの大きさ・折れ点の測り直しを、
+    //  1つずつ(描く→測る→描く→測る→戻す)ではなく、全部の溶接記号をまとめて(全部を同じ向きで描く→まとめて測る)行う。
+    //  1つずつだと、描くたびに画面全体の配置計算が走り(溶接記号の数×3回)、1コマ25msずつに分けていたので何コマもかかっていた。
+    //  また、このコマで記号の大きさを戻して並べ直すとき(下の「選んでいる部分が変わった」)は測っても使わないので、その判定のあとで測る。
+    //  測る中身・結果はこれまでと同じ
     for (const p of allScreenPmis) {
       if (!(p.category === 'note' || p.category === 'weld') || p.asRecorded || !p._screen || p._noModelLeader) continue;
       if (!isCategoryVisible(p) || tableGridAxes(p)) continue;
@@ -28966,6 +29027,7 @@ pmi._lineFarPoint = null;
         const gk = saZoom.toFixed(3) + '|' + weldNotationScale();
         if (moving && p._dirGeo) dirGeo = p._dirGeo.d;
         else if (p._dirGeo && p._dirGeo.key === gk) dirGeo = p._dirGeo.d;
+        else if (!moving) { dirGeo = null; pmBatch.push(p); } // v854: 止まっているときは、あとで全部まとめて測る(下の saBatchMeasureWeldDirs)
         else if (pmMeasT0 != null && performance.now() - pmMeasT0 > PM_MEAS_BUDGET_MS) { pmMeasDeferred = true; } // v835: 残りは次のコマで測る
         else {
           if (pmMeasT0 == null) pmMeasT0 = performance.now();
@@ -29027,8 +29089,18 @@ pmi._lineFarPoint = null;
         // v731m: 同じ記号の組を前に並べたときの大きさから始める(縮め直しを何回も繰り返さないため)
         const zm = (window.__saZoomMem || {})[idKey + '|' + cw + 'x' + ch];
         const z0 = zm || 1;
-        if (Math.abs(saZoom - z0) > 1e-3) { setSaZoom(z0); saZoomRefScale = sceneScale; if (zm) window.__saGridPlan = { z: zm, rings: 0 }; perimFullSinceMove = false; saForceNextLayout(); markRenderActive(500); return; }
+        if (Math.abs(saZoom - z0) > 1e-3) {
+          setSaZoom(z0); saZoomRefScale = sceneScale; if (zm) window.__saGridPlan = { z: zm, rings: 0 }; perimFullSinceMove = false;
+          // v854: 次のコマを待たずに、このコマのうちに戻した大きさで並べ直す(押してから出るまでのコマを1つ減らす)
+          if ((window.__saRecur || 0) < 4) { window.__saRecur = (window.__saRecur || 0) + 1; try { for (const it of items) { it.p._mtcF = -1; it.p._pmKneeSet = false; } perimeterMatchLayout(allScreenPmis, mvp); } finally { window.__saRecur--; } return; }
+          saForceNextLayout(); markRenderActive(500); return;
+        }
       }
+    }
+    // v854: 溶接記号の両方の向きの大きさ・折れ点を、ここで全部まとめて測る
+    if (pmBatch.length) {
+      try { saBatchMeasureWeldDirs(pmBatch); } catch (e) { console.warn('溶接記号の測り直し', e); }
+      for (const it of items) if (pmBatch.includes(it.p)) { const dg = it.p._dirGeo; it.dirGeo = (dg && dg.key === saZoom.toFixed(3) + '|' + weldNotationScale()) ? dg.d : null; }
     }
 
     const apply = () => {
@@ -29435,7 +29507,7 @@ pmi._lineFarPoint = null;
           };
           let res = null;
           if (window.__lcJob) {
-            if (!lcJobStep(window.__lcJob, 10)) { lcInterim(); return; } // v835: 描画するコマでは短く(残りは描画を省いたコマで進める)
+            if (!lcJobStep(window.__lcJob, lcSliceNow())) { lcInterim(); return; } // v835: 描画するコマでは短く(残りは描画を省いたコマで進める)
             res = window.__lcJob.res; window.__lcJob = null;
           } else {
             // 指す点の候補(元の点と、同じ継ぎ目・同じ面の上の点)
@@ -29456,7 +29528,7 @@ pmi._lineFarPoint = null;
                 try { if (visibleCategories.has('dimension')) job.X.dimAreas = collectDimScreenAreas(mvp); } catch (e) { job.X.dimAreas = []; }
                 return yield* saLocalLayoutGen(items, job.X, () => (saVt += SA_Q)); // v840
               })();
-              if (!lcJobStep(job, 10)) { window.__lcJob = job; lcInterim(); return; }
+              if (!lcJobStep(job, lcSliceNow())) { window.__lcJob = job; lcInterim(); return; }
               res = job.res;
             }
           }
@@ -30004,7 +30076,7 @@ pmi._lineFarPoint = null;
           const shortKey = keyNoD + '|short|' + saZoom.toFixed(4) + '|' + items.map((it) => it.p.id).join(',') + '|' + saCatKey + '|' + JSON.stringify(window.__saShortPre ? 1 : 0);
           let shortRes = null, shortJob = window.__lcJob;
           if (shortJob && shortJob.short && shortJob.key === shortKey) {
-            if (!lcJobStep(shortJob, 10)) { saInterimShow(); return; }
+            if (!lcJobStep(shortJob, lcSliceNow())) { saInterimShow(); return; }
             window.__lcJob = null; shortRes = shortJob.res;
           } else {
             if (shortJob) window.__lcJob = null;
@@ -30038,7 +30110,7 @@ pmi._lineFarPoint = null;
               const frees = new Map(); for (const it of items) if (it._free !== undefined) frees.set(it.p.id, it._free);
               return { rec, gLs, frees, lead };
             })();
-            if (!lcJobStep(job, 10)) { window.__lcJob = job; saInterimShow(); return; }
+            if (!lcJobStep(job, lcSliceNow())) { window.__lcJob = job; saInterimShow(); return; }
             shortRes = job.res;
           }
           window.__saLeadLen = shortRes ? shortRes.lead : {};
@@ -30077,7 +30149,10 @@ pmi._lineFarPoint = null;
               setSaZoom(Math.max(failN > 0 ? ZMIN_FAIL : ZMIN_LONG, saZoom * zf));
               window.__rectLayout = { n: items.length, mode: 'short-shrink', failed: failN, longer: longN, z: saZoom };
               document.body.classList.add('sa-pending'); clearTimeout(window.__saPendT); window.__saPendT = setTimeout(() => document.body.classList.remove('sa-pending'), 8000);
-              perimMatchCache = null; perimMatchCacheLast = null; saForceNextLayout(); markRenderActive(400);
+              perimMatchCache = null; perimMatchCacheLast = null;
+              // v854: 縮めた大きさでの並べ直しを、次のコマを待たずにこのコマのうちに行う(モデルの向き・大きさは同じなので結果は同じ)
+              if ((window.__saRecur || 0) < 4) { window.__saRecur = (window.__saRecur || 0) + 1; try { for (const it of items) { it.p._mtcF = -1; it.p._pmKneeSet = false; } perimeterMatchLayout(allScreenPmis, mvp); } finally { window.__saRecur--; } return; }
+              saForceNextLayout(); markRenderActive(400);
               return;
             }
             if (failN > 0) { // v788: 「注記の重なりを0に」。置けない記号(重なる記号)が残るときは、この記号の組では四角形の並べ方にする(重なり・交差0) // v772: 四角形の並べ方には戻さない(指示線の長さをそろえるのを優先)
@@ -37043,7 +37118,7 @@ pmi._lineFarPoint = null;
         frameWasModelOnly = true;
         try {
           // 探し終わったら、次のコマで必ず並べ直しの処理を通して結果を使う(省略された描画の続きで「変わっていない」とみなされないように)
-          if (lcJobStep(lcJ, LC_SLICE_IDLE_MS)) { lastDeclutterStateKey = null; showAllLockKey = null; perimFullSinceMove = false; }
+          if (lcJobStep(lcJ, document.body.classList.contains('sa-pending') ? LC_SLICE_PENDING_MS : LC_SLICE_IDLE_MS)) { lastDeclutterStateKey = null; showAllLockKey = null; perimFullSinceMove = false; }
         } catch (eJ) { console.warn('置き場所の計算に失敗', eJ); window.__lcJob = null; lastDeclutterStateKey = null; }
         markRenderActive(300);
         requestAnimationFrame(render);
