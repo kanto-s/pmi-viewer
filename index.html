@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v858</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v859</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36022,6 +36022,19 @@ pmi._lineFarPoint = null;
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const diag = Math.max(100, (typeof boundsRadius === 'number' && boundsRadius > 0 ? boundsRadius * 2 : 1000));
     const recs = [];
+    // v859: 寸法を並べる基準のモデルは、最上位の下の組(全体図では「雑用水管」など系統全体)ではなく、寸法の部品が入っているサブアセンブリ
+    //  (STEPファイル1つ分)にする。系統全体の外形を基準にすると、ほかの配管の外まで寸法が離れて寸法補助線が長すぎた
+    const _kids = new Set(); try { for (const o of occNodes) if (o && o.parent >= 0) _kids.add(o.parent); } catch (e) { /* そのまま */ }
+    const subAsmOf = (topI, ownL) => {
+      try {
+        if (topI < 0) return topI;
+        let i = ownL[0] >= 0 ? ownL[0] : ownL[1] >= 0 ? ownL[1] : -1;
+        if (i < 0) return topI;
+        let g = 0; while (i >= 0 && occNodes[i].parent >= 0 && occNodes[i].parent !== topI && g++ < 64) i = occNodes[i].parent;
+        if (i >= 0 && i !== topI && occNodes[i].parent === topI && _kids.has(i) && occNodes[i].triEnd > occNodes[i].triStart) return i;
+      } catch (e) { /* そのまま */ }
+      return topI;
+    };
     for (const p of vis) {
       if (p._cutLeaf != null || p._elbowX) continue; // ビューアが作った寸法(部品を選んだとき用)は、作ったときの位置のまま
       // v850: 直径の寸法でも、寸法補助線2本で外径・内径を測る書き方(配管の端の φ48.6・φ41.6 など)は長さの寸法と同じく並べる
@@ -36042,12 +36055,27 @@ pmi._lineFarPoint = null;
       let top2 = top;
       if (top2 < 0) { try { const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) top2 = topAsmOf(+mm[1]); } catch (e) { /* 近いモデルで */ } }
       if (top2 < 0) { try { const mid = [(F[0][0] + F[1][0]) / 2, (F[0][1] + F[1][1]) / 2, (F[0][2] + F[1][2]) / 2]; const nt = nearestTriangle(T, mid); if (nt && leafOfTri) top2 = topAsmOf(leafOfTri[nt.t]); } catch (e) { top2 = -1; } }
+      { let seed = own; const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) { seed = [+mm[1], -1]; top2 = topAsmOf(+mm[1]); } top2 = subAsmOf(top2, seed); } // サブアセンブリのSTEPの寸法は、そのSTEPのサブアセンブリで // v859
       recs.push({ p, isDia, info, A, B, u, e, w, wc: dot(A, w), F, own, top: top2, a0: Math.min(dot(F[0], u), dot(F[1], u)), a1: Math.max(dot(F[0], u), dot(F[1], u)), fMax: Math.max(dot(F[0], e), dot(F[1], e)), cur: dot(A, e) });
     }
+    // v859: 寸法を置く間隔・同じ面とみなす幅は、開いたファイル全体ではなく、その寸法のモデル(サブアセンブリ)の大きさで決める
+    //  (全体図ではモデル全体の大きさで決めていたため、小さい配管の寸法がモデルから遠くに置かれ、寸法補助線が長すぎた)
+    const _dgMemo = new Map();
+    const diagOf = (top) => {
+      if (_dgMemo.has(top)) return _dgMemo.get(top);
+      let d = diag;
+      try {
+        const nd = top >= 0 && occNodes[top]; const t0 = nd && nd.triEnd > nd.triStart ? nd.triStart : 0, t1 = nd && nd.triEnd > nd.triStart ? nd.triEnd : Math.floor(T.length / 9);
+        const st = Math.max(1, Math.floor((t1 - t0) / 20000)); const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        for (let t = t0; t < t1; t += st) { const i = t * 9; for (let k = 0; k < 3; k++) { const v = T[i + k]; if (v < mn[k]) mn[k] = v; if (v > mx[k]) mx[k] = v; } }
+        const dd = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]); if (isFinite(dd) && dd > 1) d = Math.max(100, Math.min(diag, dd));
+      } catch (e) { d = diag; }
+      _dgMemo.set(top, d); return d;
+    };
     // 同じモデル・同じ向き(寸法線・寸法補助線とも平行)・同じ面の寸法をまとめる
     const groups = [];
     for (const r of recs) {
-      let g = groups.find((g) => g.top === r.top && Math.abs(dot(g.u, r.u)) > 0.985 && dot(g.e, r.e) > 0.985 && Math.abs(r.wc * Math.sign(dot(g.w, r.w) || 1) - g.wc) < diag * 0.02);
+      let g = groups.find((g) => g.top === r.top && Math.abs(dot(g.u, r.u)) > 0.985 && dot(g.e, r.e) > 0.985 && Math.abs(r.wc * Math.sign(dot(g.w, r.w) || 1) - g.wc) < diagOf(r.top) * 0.02);
       if (!g) { g = { top: r.top, u: r.u, e: r.e, w: r.w, wc: r.wc, items: [] }; groups.push(g); }
       g.items.push(r);
     }
@@ -36067,7 +36095,7 @@ pmi._lineFarPoint = null;
     };
     const hitTri = (a, b, t0, t1) => rayNearestTriBvh(T, a[0], a[1], a[2], b[0] - a[0], b[1] - a[1], b[2] - a[2], t0, t1);
     const clearAt = (r, c) => { // 寸法線を e の向きに c(寸法線の位置)まで動かしたときに貫通しないか
-      const k = c - r.cur, s = [r.e[0] * k, r.e[1] * k, r.e[2] * k];
+      const k = c - r.cur, wv = r.wsv || [0, 0, 0], s = [r.e[0] * k + wv[0], r.e[1] * k + wv[1], r.e[2] * k + wv[2]];
       const A = [r.A[0] + s[0], r.A[1] + s[1], r.A[2] + s[2]], B = [r.B[0] + s[0], r.B[1] + s[1], r.B[2] + s[2]];
       if (hitTri(A, B, 0.02, 0.98) >= 0) return false;
       for (let i = 0; i < r.info.exts.length; i++) {
@@ -36088,13 +36116,25 @@ pmi._lineFarPoint = null;
     //  まとめた全体で段を決め、モデルから一番内側の段までの距離と段の間隔をそろえる
     const sides = [];
     for (const g of groups) {
-      let sd = sides.find((x) => x.top === g.top && Math.abs(dot(x.u, g.u)) > 0.985 && dot(x.e, g.e) > 0.985 && x.gs.some((h) => Math.abs(g.wc * Math.sign(dot(h.w, g.w) || 1) - h.wc) < diag * 0.3));
+      let sd = sides.find((x) => x.top === g.top && Math.abs(dot(x.u, g.u)) > 0.985 && dot(x.e, g.e) > 0.985 && x.gs.some((h) => Math.abs(g.wc * Math.sign(dot(h.w, g.w) || 1) - h.wc) < diagOf(g.top) * 0.3));
       if (!sd) { sd = { top: g.top, u: g.u, e: g.e, gs: [] }; sides.push(sd); }
       sd.gs.push(g);
     }
     let sideNo = 0;
     for (const sd of sides) {
       const items = []; sd.gs.forEach((g, gi) => { for (const r of g.items) { r.gi = gi; items.push(r); } });
+      // v859: 「寸法の位置が縦横で少しバラバラ」。面(奥行き)の少し違う寸法(例: 15Aの 72.50 と 148.50)が別々の段に置かれ、
+      //  斜めから見ると一直線にも等間隔の段にも見えなかった。同じ並びの寸法は、寸法線と直角な向き(面の奥行き)だけ動かして1つの面にそろえ、
+      //  続く寸法は一直線に、長い寸法は等間隔の外側の段に並べる(寸法線の長さ・向き・寸法値は変えない。寸法補助線は寸法線と直角のまま)
+      { const wRef = nrm(cross(sd.u, sd.e));
+        if (wRef && items.length > 1) {
+          const pw = items.map((r) => dot(r.A, wRef)), srt = pw.slice().sort((a, b) => a - b), W = srt[Math.floor((srt.length - 1) / 2)];
+          // 面の違いが小さい寸法(寸法の範囲の大きさの5%・15mm以内)だけそろえる(大きく違う面の寸法を動かすと寸法補助線が大きく斜めになるため、そのまま)
+          let fx = [Infinity, Infinity, Infinity], fn = [-Infinity, -Infinity, -Infinity];
+          for (const r of items) for (const q of r.F) for (let k = 0; k < 3; k++) { if (q[k] < fx[k]) fx[k] = q[k]; if (q[k] > fn[k]) fn[k] = q[k]; }
+          const tolW = Math.max(15, 0.05 * Math.hypot(fn[0] - fx[0], fn[1] - fx[1], fn[2] - fx[2]));
+          items.forEach((r, k) => { const d = W - pw[k]; if (Math.abs(d) <= tolW) { r.wsv = Math.abs(d) > 1e-3 ? [wRef[0] * d, wRef[1] * d, wRef[2] * d] : null; r.gi = 0; } else { r.wsv = null; r.gi += 1; } });
+        } }
       // 寸法線の向きをそろえて範囲を比べる(向きが逆に記録された寸法もあるため)
       const su = sd.u, sp = items.map((r) => { const a = dot(r.F[0], su), b = dot(r.F[1], su); return [Math.min(a, b), Math.max(a, b)]; });
       // モデルの外形: 面ごとに、その面の寸法の範囲で一番外側。まとめた全体ではその一番外側
@@ -36107,7 +36147,12 @@ pmi._lineFarPoint = null;
       const fMax = Math.max(...items.map((r) => dot(r.F[0], sd.e) > dot(r.F[1], sd.e) ? dot(r.F[0], sd.e) : dot(r.F[1], sd.e)));
       if (!isFinite(E) || E < fMax) E = Math.max(E, fMax);
       // 短い寸法から順に、範囲の重ならない一番内側の段へ(続く寸法は同じ段=一直線に、長い寸法は外側に)
-      const tiers = [], gapU = diag * 0.002, nearU = diag * 0.06;
+      let dS = diagOf(sd.top);
+      { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+        for (const r of items) for (const q of [...r.F, r.A, r.B]) for (let k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
+        const dd = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]); if (isFinite(dd)) dS = Math.max(300, Math.min(dS, dd * 1.5)); }
+      const first0 = Math.max(20, Math.min(100, dS * 0.03)), step = Math.max(25, Math.min(100, dS * 0.04)); // v859: モデルから離す量・段の間隔(そのモデルの大きさから)
+      const tiers = [], gapU = dS * 0.002, nearU = dS * 0.06;
       const order = items.map((r, k) => k).sort((x, y) => (sp[x][1] - sp[x][0]) - (sp[y][1] - sp[y][0]) || sp[x][0] - sp[y][0]);
       for (const k of order) {
         const [a0, a1] = sp[k], gi = items[k].gi;
@@ -36122,9 +36167,9 @@ pmi._lineFarPoint = null;
       const ok = base != null; if (!ok) base = E + first0;
       for (const r of items) {
         const cur = dot(r.A, sd.e), c = base + r.tier * step, k = c - cur;
-        r.p._arrShift = Math.abs(k) < 1e-3 ? null : [sd.e[0] * k, sd.e[1] * k, sd.e[2] * k];
+        const wv = r.wsv; r.p._arrShift = (Math.abs(k) < 1e-3 && !wv) ? null : [sd.e[0] * k + (wv ? wv[0] : 0), sd.e[1] * k + (wv ? wv[1] : 0), sd.e[2] * k + (wv ? wv[2] : 0)];
         r.p._arrSide = sideNo; r.p._arrTier = r.tier; r.p._arrE = sd.e; r.p._arrPlane = r.gi;
-        if (!ok && !clearAt({ ...r, e: sd.e, cur }, c)) { if (r.isDia) { r.p._arrShift = null; r.p._arrSide = null; } else r.p._penBad = true; } // どこへずらしても貫通する寸法は出さない(直径の寸法は記録された位置のまま)
+        if (!ok && !clearAt({ ...r, e: sd.e, cur }, c)) { if (r.wsv) { r.wsv = null; r.p._arrShift = Math.abs(k) < 1e-3 ? null : [sd.e[0] * k, sd.e[1] * k, sd.e[2] * k]; } if (clearAt({ ...r, e: sd.e, cur }, c)) { r.p._jisExtCache = null; r.p._dimFinalRect = null; r.p._dimRectOff = null; continue; } if (r.isDia) { r.p._arrShift = null; r.p._arrSide = null; } else r.p._penBad = true; } // どこへずらしても貫通する寸法は出さない(直径の寸法は記録された位置のまま)
         r.p._jisExtCache = null; r.p._dimFinalRect = null; r.p._dimRectOff = null;
       }
       sideNo++;
@@ -37061,13 +37106,15 @@ pmi._lineFarPoint = null;
   let pmiGeomVer = 0, pmiCanonKey = null, pmiCanonFrames = 0;
   let pmiCanonHold = false; // 決め直しが済んで、見え方の条件が変わるまで置き場所をそのまま使っている間
   const PMI_CANON_PASSES = 24; // 決め直しの繰り返しの上限(ふつうは数回で落ち着く)
-  const PMI_CANON_FIELDS = ['_arrShift', '_attRechk', '_crossFixPrev', '_declutterDX', '_declutterDY', '_diamHidePrev', '_dim3DPrev', '_dimChangedAt',
+  // v859: 寸法の並べ方(_arrShift・_penBad・_penKey)は見る向きによらない3次元の位置なので、決め直しのときも消さない
+  //  (消すと並べ直しが行われず、止めるたびに寸法がCADの位置(縦横バラバラ)に戻っていた)
+  const PMI_CANON_FIELDS = ['_attRechk', '_crossFixPrev', '_declutterDX', '_declutterDY', '_diamHidePrev', '_dim3DPrev', '_dimChangedAt',
     '_dimFinalRect', '_dimFinalRectF', '_dimFixRel', '_dimFreeOff', '_dimHoldHide', '_dimHoldShow', '_dimLastGoodAngle', '_dimNoteHide', '_dimOutQ',
     '_dimOverPrev', '_dimQuad', '_dimQuadF', '_dimRectHov', '_dimRectOff', '_dimShiftK', '_dimShownState', '_dimTextCenter', '_dimThinHidden',
     '_dimThinPrevHidden', '_dimWholeHidden', '_fadeA', '_fadeSegSnap', '_fadeShown', '_finalFixKey', '_finalFixed', '_frameLoop', '_frameLoopN',
     '_guardHidden', '_guardWasHidden', '_jointPrevP', '_jointPrevRel', '_jointPrevRule', '_jointViewKey', '_kneeOff', '_labelOffscreen',
     '_leaderCrossHidden', '_noteChangedAt', '_noteJitterValid', '_noteMaxHidden', '_notePend', '_notePrevChosen', '_noteRelDX', '_noteRelDY',
-    '_occCapPrevShown', '_occChangedAt', '_ovgHidden', '_penBad', '_penKey', '_planePrevFar', '_planePrevMarker', '_radialPrevDir', '_rawLayoutPos',
+    '_occCapPrevShown', '_occChangedAt', '_ovgHidden', '_planePrevFar', '_planePrevMarker', '_radialPrevDir', '_rawLayoutPos',
     '_rbMemo', '_smDim', '_smDimOutside', '_smSeq', '_snapOff', '_tgtDX', '_tgtDY', '_visPrev', '_wasDecluttered', '_weldPrevShown', '_weldSeamShown',
     '_weldShiftPx', '_weldShiftY', '_weldViewAssignment', '_mtc', '_mtcF', '_mtcW', '_mtcH', '_mtcS', '_smPolar', '_weldTipForce', '_weldTipAng',
     '_weldTipLocal', '_weldTipCacheKey', '_weldCands', '_weldCandKey', '_diamHideRealGraphic', '_radialGeomKey', '_radialMaxW', '_radialMaxH',
