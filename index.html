@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>3DAモデル PMIビューア v702</title>
+<title>3DAモデル PMIビューア</title>
 <!-- v699: 個別部品の既存PMI関連付けを改善。溶接記号はSTEPに存在するものだけを表示し、接合両側の部品へ紐付ける。カッティングリストからの寸法自動生成は未実装。 -->
   <!-- JIS B 0001:2019 寸法線・寸法補助線修正 + AP242深ざぐりPMI関連付け。通常の文字表示処理は変更しない。 -->
   <!-- 寸法線・寸法補助線のみ修正。寸法文字・記号・フォント・文字生成処理は変更していない。 -->
@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v847</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v852</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -8901,8 +8901,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   const VIEW_STILL_MS = 60; // v629: 120→60ms(v628: 180→120ms。止めてから置き直すまでの待ち時間を短く)
   let lastUserViewReleaseAt = -1e9, pmiViewWasMoving = false;
   let pmiPointerHeld = false; // v768: マウスのボタン・指が押されたままか(押したまま止めているときは、同じコマでの置き直しの繰り返しをしない)
+  let pmiPressAt = -1e9; // v851: 押した時刻(本当の時計)
   let pmiPressSeq = 0; // v833: 押すたびに増える番号(押している間だけ画面の配置を使い回すため)
-  window.addEventListener('pointerdown', () => { pmiPointerHeld = true; pmiPressSeq++; }, { passive: true, capture: true });
+  window.addEventListener('pointerdown', () => { pmiPointerHeld = true; pmiPressSeq++; pmiPressAt = __perf.now(); }, { passive: true, capture: true });
   ['pointerup', 'pointercancel'].forEach((ev) => window.addEventListener(ev, (e) => { if (!e.buttons) pmiPointerHeld = false; }, { passive: true, capture: true }));
   window.addEventListener('touchend', (e) => { if (!e.touches || !e.touches.length) pmiPointerHeld = false; }, { passive: true, capture: true });
   ['pointerup', 'pointercancel', 'touchend', 'touchcancel'].forEach((ev) => window.addEventListener(ev, () => {
@@ -8932,10 +8933,11 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     };
     setTimeout(check, 60);
   }
+  const HELD_STILL_MS = 400; // v851: ボタン・指を押したまま、この時間動かさなかったら「止めた」とみなす(離したときは即座)
   function isUserViewMoving(now) {
     if (!(lastUserViewInputAt > lastUserViewReleaseAt)) return false;
     if (now - lastUserViewInputAt < viewStillMs()) return true;
-    if (pmiPointerHeld && now - lastUserViewInputAt < 250) return true; // v812
+    if (pmiPointerHeld && now - lastUserViewInputAt < HELD_STILL_MS) return true; // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた)
     return pmiPointerHeld && lastUserViewInputAt >= pmiPrevRenderStartAt && now - lastUserViewInputAt < 1500;
   }
   let lastDeclutterStateKey = null; // v177: 重なり回避の再計算スロットル用(render()参照)
@@ -9273,7 +9275,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   let uLineAlphaLoc;
   let lineProgram, uModelLoc, uViewLoc, uProjLoc, uColorLoc, uDepthBiasLoc, aPositionLoc, uNdcShiftLoc;
   let faceProgram, fuModelLoc, fuViewLoc, fuProjLoc, fuColorLoc, fuLightLoc, fuViewDirLoc, faPositionLoc, faNormalLoc, fuAlphaLoc, faColorLoc, fuUseVColorLoc, fuGhostLoc;
-  if (gl) {
+  // v849: WebGLが失われて戻ったとき(下の webglcontextrestored)に作り直せるよう、関数にまとめた(中身は同じ)
+  function initGlPrograms() {
     lineProgram = createProgram(LINE_VS, LINE_FS);
     uModelLoc = gl.getUniformLocation(lineProgram, 'uModel');
     uViewLoc = gl.getUniformLocation(lineProgram, 'uView');
@@ -9297,6 +9300,67 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     faColorLoc = gl.getAttribLocation(faceProgram, 'aColor');
     fuUseVColorLoc = gl.getUniformLocation(faceProgram, 'uUseVColor');
     fuGhostLoc = gl.getUniformLocation(faceProgram, 'uGhost'); // v621
+  }
+  if (gl) initGlPrograms();
+  // v849: 「フォルダを読み込んだ後、Chromeで別のビューア(タブ)を開いてSTEPを単体で読み込んだら、モデルが消えて
+  //  寸法・注記・中心線だけが白い背景に出た」。重いモデルを開いたタブが他にあるなどでGPUのメモリが足りなくなると、
+  //  ブラウザがこのページのWebGL(モデルを描く仕組み)を捨てることがある。以前はそのまま何もしなかったため、
+  //  モデルと背景(WebGLで塗っている)だけが消えたままになっていた。
+  //  ・失われたとき: 戻してもらうよう申し出て(preventDefault)、今の向き・拡大・選んでいる部分を覚えておく
+  //  ・戻ったとき : 描く仕組み(シェーダー)を作り直し、開いていたSTEPを開き直して形状を作り直す
+  //    (解析結果はブラウザに保存してあるので、解析はやり直さない)。そのあと覚えておいた向きに戻す
+  //  ・しばらく戻らないとき: 何をすればよいかを画面に出す
+  let glLost = false, glLostView = null, glLostTimer = null, glRecovering = false;
+  function glLostNotice(msg) {
+    let el = document.getElementById('glLostNotice');
+    if (!msg) { if (el) el.hidden = true; return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'glLostNotice';
+      el.setAttribute('role', 'status');
+      el.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:100001;max-width:min(92vw,460px);' +
+        'padding:14px 18px;border-radius:10px;background:rgba(16,32,29,.94);color:#E7F3EF;font-size:14px;line-height:1.7;' +
+        'box-shadow:0 8px 28px rgba(0,0,0,.4);text-align:center;pointer-events:none;';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.hidden = false;
+  }
+  async function recoverGlAfterLoss() {
+    if (glRecovering) return;
+    glRecovering = true;
+    try {
+      initGlPrograms();
+      const v = glLostView;
+      const files = (typeof loadedStepFiles !== 'undefined' && loadedStepFiles && loadedStepFiles.length) ? loadedStepFiles.slice() : null;
+      if (files) {
+        glLostNotice('モデルを表示し直しています…');
+        await openStepFiles(files);
+        if (v) { try { goSavedView(v); } catch (e) { /* 向きは初期のまま */ } }
+      }
+      glLostNotice(null);
+      markRenderActive(800);
+    } catch (e) {
+      console.warn('WebGLの復旧に失敗しました', e);
+      glLostNotice('モデルを表示し直せませんでした。ほかのビューアのタブを閉じてから、このページを読み込み直してください。');
+    } finally { glRecovering = false; }
+  }
+  if (gl) {
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault(); // これが無いとブラウザは描く仕組みを戻してくれない
+      glLost = true;
+      try { if (!glLostView && occNodes && occNodes.length) glLostView = currentViewRecord(); } catch (e2) { glLostView = null; }
+      glLostNotice('ブラウザがモデルの描画を一時的に止めました。自動で表示し直します…');
+      if (glLostTimer) clearTimeout(glLostTimer);
+      glLostTimer = setTimeout(() => {
+        if (glLost) glLostNotice('モデルを表示できなくなりました(パソコンのGPUのメモリが足りない可能性があります)。ほかのビューアのタブを閉じてから、このページを読み込み直してください。');
+      }, 6000);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      glLost = false;
+      if (glLostTimer) { clearTimeout(glLostTimer); glLostTimer = null; }
+      recoverGlAfterLoss().then(() => { glLostView = null; });
+    });
   }
 
   // v621: 「周りを薄く」の薄い部品の色を選ぶ。STEPの部品の色・PMIや強調の色(寸法の青、溶接記号の橙、
@@ -13734,6 +13798,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   // 記号を付加した表示用文字列を返す(例:"φ20"、"R15"、"30°")。呼び出し
   // 側で単位("mm")を別途付けるかどうかは用途によって異なるため、ここでは
   // 単位は付けない。
+  // v850: 寸法補助記号と組み合わせる数値(末尾の不要な0は付けない。例: 12.50 → 12.5、49.00 → 49)
+  function jisNum(v) { if (!Number.isFinite(v)) return ''; return String(Math.round(v * 1000) / 1000); }
   function formatDimensionValue(pmi) {
     if (!(pmi && pmi.category === 'dimension' && pmi.value)) return null;
     const sub = classifyDimensionSubtype(dimSubtypeName(pmi));
@@ -18283,20 +18349,20 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         let dimText = formatDimensionValue(pmi);
         if (pmi._counterbore) {
           const d = pmi._counterbore;
-          // v489: 深ざぐりは別行・別PMIとして表示せず、直径寸法の文字列の
-          // 右側へそのまま続けて表示する。例: 「Φ49.0 ▽ 12.5±0.50」。
-          // ここでは既存の寸法文字生成処理を変更せず、深さ部分だけを末尾へ追加する。
-          // 写真の深ざぐり表記に合わせ、この特殊寸法だけ公称直径を
-          // 小数1桁で表示する。通常寸法のformatDimensionValueは変更しない。
-          if (/(?:49\.00|49)$/.test(dimText)) dimText = dimText.replace(/49\.00$/, '49.0');
-          let depthText = Number.isFinite(d.depthValue) ? String(d.depthValue) : '';
+          // v850: 「深座ぐりなど、JISの記号とは別の記号を使っているものがある」。これまでは深さを「▽」で書いていた(「Φ49.0 ▽ 12.5」)。
+          //  JIS B 0001:2019 の寸法補助記号どおり、深さは「↧」(穴深さ)、座ぐり・深座ぐりは「⌴」、皿座ぐりは「⌵」、直径は「φ」で書く。
+          //  例: 深座ぐり「⌴φ49↧12.5」、穴の深さ「φ49↧12.5」(記号と数値の間は空けない)
+          let depthText = Number.isFinite(d.depthValue) ? jisNum(d.depthValue) : '';
           if (Number.isFinite(d.tolPlus) || Number.isFinite(d.tolMinus)) {
             const plus = Number.isFinite(d.tolPlus) ? Math.abs(d.tolPlus) : 0;
             const minus = Number.isFinite(d.tolMinus) ? Math.abs(d.tolMinus) : plus;
-            if (Math.abs(plus - minus) < 1e-9) depthText += '±' + plus.toFixed(2);
-            else depthText += '+' + plus.toFixed(2) + '/-' + minus.toFixed(2);
+            if (Math.abs(plus - minus) < 1e-9) depthText += '±' + jisNum(plus);
+            else depthText += '+' + jisNum(plus) + '/-' + jisNum(minus);
           }
-          dimText += '  ▽  ' + depthText;
+          const nm = String(pmi.name || '').normalize('NFKC') + ' ' + String((pmi._semanticInfo && pmi._semanticInfo.characteristic) || '');
+          const kind = /皿|countersink|csink/i.test(nm) ? '⌵' : /座ぐり|座グリ|ざぐり|ザグリ|counterbore|cbore|spotface/i.test(nm) ? '⌴' : '';
+          const dia = jisNum(parseFloat(String(pmi.value).replace(/[^0-9.+-]/g, '')));
+          dimText = kind + 'φ' + dia + (depthText ? '↧' + depthText : '');
         }
         tag.textContent = dimText;
       } else {
@@ -21020,8 +21086,27 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
           // を正しく選べるようにする。
           const dimArrowLinePoints = [];
           const dimArrowBodies = [];
-          for (const idxs of arrowClusterGroups) {
-            const tipInfo = findClusterTipNearLines(pmi.tris, idxs, pmi.lines);
+          // v850: 狭い寸法で矢印を外側から当てて記録されたもの(40A 薬液供給管の「40」など)では、2つの矢印の先がどちらも
+          //  同じ寸法補助線の点に結び付けられ(寸法線の長さが0になり)、寸法がまるごと表示されていなかった。
+          //  2つの矢印の先が同じ点になるときは、寸法線(両端に寸法補助線が直角に付く線)の両端のうち、それぞれの矢印の先に近い方へ当てる
+          const tipInfos = arrowClusterGroups.map((idxs) => findClusterTipNearLines(pmi.tris, idxs, pmi.lines));
+          if (tipInfos.length === 2 && tipInfos[0] && tipInfos[1]) {
+            const a = tipInfos[0].linePoint, b = tipInfos[1].linePoint;
+            if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6) {
+              let lp = null; try { lp = dimLinearParts(pmi); } catch (e) { lp = null; }
+              if (lp) {
+                const D = pmi.lines[lp.k], d2 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+                const t0 = tipInfos[0].tip, t1 = tipInfos[1].tip;
+                // 2つの矢印を両端に1つずつ当てる(近さの合計が小さい方の組み合わせ)
+                const keep = d2(t0, D[0]) + d2(t1, D[1]) <= d2(t0, D[1]) + d2(t1, D[0]);
+                tipInfos[0] = { ...tipInfos[0], linePoint: (keep ? D[0] : D[1]).slice() };
+                tipInfos[1] = { ...tipInfos[1], linePoint: (keep ? D[1] : D[0]).slice() };
+              }
+            }
+          }
+          for (let ai = 0; ai < arrowClusterGroups.length; ai++) {
+            const idxs = arrowClusterGroups[ai];
+            const tipInfo = tipInfos[ai];
             if (!tipInfo) continue;
             const { tip, linePoint } = tipInfo;
             dimArrowLinePoints.push(linePoint.slice());
@@ -22194,7 +22279,7 @@ pmi._lineFarPoint = null;
         if (!g || g.skip || g.exts.length !== 2) continue;
         // v817: 寸法補助線を描くときと同じく、モデルの外形で切った端を使う(切る前の端がモデルから遠く離れていると、
         // 何もない広い所まで「寸法で囲まれた範囲」とみなされ、記号を置ける所が無くなって指示線が長くなっていた)
-        const f0 = extTouchModel(mvp, g.exts[0].feature, g.exts[0].over, g.exts[0].f3), f1 = extTouchModel(mvp, g.exts[1].feature, g.exts[1].over, g.exts[1].f3);
+        const mv = isUserViewMoving(performance.now()), f0 = extDrawEnd(mvp, dp.id + ':0', g.exts[0], mv), f1 = extDrawEnd(mvp, dp.id + ':1', g.exts[1], mv); // v848: 描く寸法補助線と同じ端
         areas.push([f0 || g.exts[0].feature, g.exts[0].over, g.exts[1].over, f1 || g.exts[1].feature]);
       } catch (e) { /* 無視 */ }
     }
@@ -25997,12 +26082,14 @@ pmi._lineFarPoint = null;
     // v844: 「指示線の重なりはないが、指示線が近すぎて見づらい」。2本の指示線が SA_NEAR_PX より近くを並んで走る長さ(px)を測る。
     //  指す点のすぐ近く(同じ点を指すときは16px、別の点を指すときは7px以内)は、指示線が集まるのは当然なので数えない
     const nearLen = (P, Oa, PF, Ob) => {
+      let fX0 = Infinity, fY0 = Infinity, fX1 = -Infinity, fY1 = -Infinity; for (const q of PF) { if (q.x < fX0) fX0 = q.x; if (q.x > fX1) fX1 = q.x; if (q.y < fY0) fY0 = q.y; if (q.y > fY1) fY1 = q.y; } fX0 -= SA_NEAR_PX + 1; fY0 -= SA_NEAR_PX + 1; fX1 += SA_NEAR_PX + 1; fY1 += SA_NEAR_PX + 1;
       const same = Math.hypot(Oa.x - Ob.x, Oa.y - Ob.y) < 4, ex = same ? 16 : 7; let n = 0;
       for (let k = 0; k + 1 < P.length; k++) {
         const a = P[k], b = P[k + 1], L = Math.hypot(b.x - a.x, b.y - a.y), ns = Math.max(1, Math.ceil(L / 2));
         for (let t = 0; t <= ns; t++) {
           const x = a.x + (b.x - a.x) * t / ns, y = a.y + (b.y - a.y) * t / ns;
           if (Math.hypot(x - Oa.x, y - Oa.y) < ex || Math.hypot(x - Ob.x, y - Ob.y) < ex) continue;
+          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ)
           for (let m = 0; m + 1 < PF.length; m++) { const c = PF[m], d = PF[m + 1], vx = d.x - c.x, vy = d.y - c.y, l2 = vx * vx + vy * vy; let u = l2 ? ((x - c.x) * vx + (y - c.y) * vy) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u; const dx = x - c.x - vx * u, dy = y - c.y - vy * u; if (dx * dx + dy * dy < SA_NEAR_PX * SA_NEAR_PX) { n += L / ns; break; } }
         }
       }
@@ -26010,7 +26097,8 @@ pmi._lineFarPoint = null;
     };
     const GRc = MG.raw || G, onR = (x, y) => { const gx = Math.floor(x / CS), gy = Math.floor(y / CS); return gx >= 0 && gy >= 0 && gx < GW && gy < GH && !!GRc[gy * GW + gx]; };
     const cutP = (P) => { const n = P.length, A = P[n - 2], O = P[n - 1], L = Math.hypot(A.x - O.x, A.y - O.y); if (L < 2) return P; let s = 0; while (s < L && onR(O.x + (A.x - O.x) * s / L, O.y + (A.y - O.y) * s / L)) s += 2; if (s <= 0 || s >= L) return P; const Q = P.slice(0, n - 1); Q.push({ x: O.x + (A.x - O.x) * s / L, y: O.y + (A.y - O.y) * s / L }); return Q; };
-    const tooNear = (P, Oa, PF, Ob) => { const P2 = cutP(P), F2 = cutP(PF); return nearLen(P2, P2[P2.length - 1], F2, F2[F2.length - 1]) > SA_NEAR_LEN; }; // 指示線はモデルの外形で切って描くので、見えている部分で測る
+    const farApart = (P, PF) => { let ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity, bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity; for (const p of P) { if (p.x < ax0) ax0 = p.x; if (p.x > ax1) ax1 = p.x; if (p.y < ay0) ay0 = p.y; if (p.y > ay1) ay1 = p.y; } for (const p of PF) { if (p.x < bx0) bx0 = p.x; if (p.x > bx1) bx1 = p.x; if (p.y < by0) by0 = p.y; if (p.y > by1) by1 = p.y; } const m = SA_NEAR_PX + 1; return ax0 > bx1 + m || bx0 > ax1 + m || ay0 > by1 + m || by0 > ay1 + m; }; // v851: 2本の線の範囲が SA_NEAR_PX より離れていれば近い所は無い(結果は同じで、細かく調べるのを省く)
+    const tooNear = (P, Oa, PF, Ob) => { if (farApart(P, PF)) return false; const P2 = cutP(P), F2 = cutP(PF); return nearLen(P2, P2[P2.length - 1], F2, F2[F2.length - 1]) > SA_NEAR_LEN; }; // 指示線はモデルの外形で切って描くので、見えている部分で測る
     const conflicts = (e, O) => { // v785: 範囲が重ならない記号は調べない(速くするため)
       const P = ptsOf(e.q, O); let n = 0, nearN = 0; const bP = bbOf(P);
       for (const f of E) {
@@ -26668,12 +26756,14 @@ pmi._lineFarPoint = null;
       return !(Math.hypot(Xx - b.x, Y - b.y) < 2 && Math.hypot(Xx - d.x, Y - d.y) < 2);
     };
     const nearLen = (P, Oa, PF, Ob) => {
+      let fX0 = Infinity, fY0 = Infinity, fX1 = -Infinity, fY1 = -Infinity; for (const q of PF) { if (q.x < fX0) fX0 = q.x; if (q.x > fX1) fX1 = q.x; if (q.y < fY0) fY0 = q.y; if (q.y > fY1) fY1 = q.y; } fX0 -= SA_NEAR_PX + 1; fY0 -= SA_NEAR_PX + 1; fX1 += SA_NEAR_PX + 1; fY1 += SA_NEAR_PX + 1;
       const same = Math.hypot(Oa.x - Ob.x, Oa.y - Ob.y) < 4, ex = same ? 16 : 7; let n = 0;
       for (let k = 0; k + 1 < P.length; k++) {
         const a = P[k], b = P[k + 1], L = Math.hypot(b.x - a.x, b.y - a.y), ns = Math.max(1, Math.ceil(L / 2));
         for (let t = 0; t <= ns; t++) {
           const x = a.x + (b.x - a.x) * t / ns, y = a.y + (b.y - a.y) * t / ns;
           if (Math.hypot(x - Oa.x, y - Oa.y) < ex || Math.hypot(x - Ob.x, y - Ob.y) < ex) continue;
+          if (x < fX0 || x > fX1 || y < fY0 || y > fY1) continue; // v851: 相手の線の範囲から SA_NEAR_PX 以上離れた点は近くない(結果は同じ)
           for (let m = 0; m + 1 < PF.length; m++) { const c = PF[m], d = PF[m + 1], vx = d.x - c.x, vy = d.y - c.y, l2 = vx * vx + vy * vy; let u = l2 ? ((x - c.x) * vx + (y - c.y) * vy) / l2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u; const dx = x - c.x - vx * u, dy = y - c.y - vy * u; if (dx * dx + dy * dy < SA_NEAR_PX * SA_NEAR_PX) { n += L / ns; break; } }
         }
       }
@@ -26681,7 +26771,8 @@ pmi._lineFarPoint = null;
     };
     // 指示線は、モデルの外形に触れたところで切って描くので、近さは見えている部分(指す点の手前でモデルから出た所まで)で測る
     const cutP = (P) => { const n = P.length, A = P[n - 2], O = P[n - 1], L = Math.hypot(A.x - O.x, A.y - O.y); if (L < 2) return P; let s = 0; while (s < L && onM(O.x + (A.x - O.x) * s / L, O.y + (A.y - O.y) * s / L)) s += 2; if (s <= 0 || s >= L) return P; const Q = P.slice(0, n - 1); Q.push({ x: O.x + (A.x - O.x) * s / L, y: O.y + (A.y - O.y) * s / L }); return Q; };
-    const tooNear = (P, Oa, PF, Ob) => { const P2 = cutP(P), F2 = cutP(PF); return nearLen(P2, P2[P2.length - 1], F2, F2[F2.length - 1]) > SA_NEAR_LEN; };
+    const farApart = (P, PF) => { let ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity, bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity; for (const p of P) { if (p.x < ax0) ax0 = p.x; if (p.x > ax1) ax1 = p.x; if (p.y < ay0) ay0 = p.y; if (p.y > ay1) ay1 = p.y; } for (const p of PF) { if (p.x < bx0) bx0 = p.x; if (p.x > bx1) bx1 = p.x; if (p.y < by0) by0 = p.y; if (p.y > by1) by1 = p.y; } const m = SA_NEAR_PX + 1; return ax0 > bx1 + m || bx0 > ax1 + m || ay0 > by1 + m || by0 > ay1 + m; }; // v851: 2本の線の範囲が SA_NEAR_PX より離れていれば近い所は無い(結果は同じで、細かく調べるのを省く)
+    const tooNear = (P, Oa, PF, Ob) => { if (farApart(P, PF)) return false; const P2 = cutP(P), F2 = cutP(PF); return nearLen(P2, P2[P2.length - 1], F2, F2[F2.length - 1]) > SA_NEAR_LEN; };
     const bbOf = (P, R) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of P) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; } if (R) { x0 = Math.min(x0, R.x0); x1 = Math.max(x1, R.x1); y0 = Math.min(y0, R.y0); y1 = Math.max(y1, R.y1); } return { x0: x0 - 5, x1: x1 + 5, y0: y0 - 5, y1: y1 + 5 }; };
     // 交差・記号にかかる線は1000、近すぎる組は300、寸法値にかかる線は1で数える(自分の記号の枠 R を使う)
     const conflicts = (e, O, S, B, R) => {
@@ -28130,6 +28221,16 @@ pmi._lineFarPoint = null;
       for (; s < L - 2; s += 2) if (onG(A.x + ux * s, A.y + uy * s)) hit += 2;
       return hit + exitPen * 0.5;
     };
+    // v851: modelHit と同じ値。ただし途中の値で tooBad(値) が真になったら(それ以上数えても選ばれないので)null を返す
+    const modelHitBelow = (A, S, tooBad) => {
+      const L = Math.hypot(S.x - A.x, S.y - A.y); if (L < 1) return tooBad(0) ? null : 0;
+      const ux = (S.x - A.x) / L, uy = (S.y - A.y) / L;
+      let s = 0; while (s < L && onG(A.x + ux * s, A.y + uy * s)) s += 2;
+      const exitPen = s; let hit = 0;
+      if (tooBad(hit + exitPen * 0.5)) return null;
+      for (; s < L - 2; s += 2) if (onG(A.x + ux * s, A.y + uy * s)) { hit += 2; if (tooBad(hit + exitPen * 0.5)) return null; }
+      return hit + exitPen * 0.5;
+    };
     const GAP1 = 16, GAP2 = 18, SP = 8, PAD = 6;
     const W = [], N = [];
     for (const it of items) (it.p.category === 'weld' ? W : N).push(it);
@@ -28200,7 +28301,16 @@ pmi._lineFarPoint = null;
       const bestA = [];
       const cost = E.map((e, i) => { bestA[i] = []; return slots.map((sl, j) => {
         let bc = Infinity, ba = null;
-        for (const a of e.alts) { const c = Math.hypot(sl.B.x - a.x, sl.B.y - a.y) + modelHit(a, sl.B) * 10 + (a.orig ? 0 : 6) + (extra ? extra(a, sl.B) : 0); if (c < bc) { bc = c; ba = a; } }
+        for (const a of e.alts) {
+          // v851: 結果は同じまま、明らかに今の一番よりよくならない組は、重い計算(モデルの上を通る長さ)を省く
+          //  (足す値はどれも0以上なので、途中までの合計が今の一番以上なら、その組は選ばれない)
+          const d = Math.hypot(sl.B.x - a.x, sl.B.y - a.y), o = a.orig ? 0 : 6;
+          if (d + o >= bc) continue;
+          const ex = extra ? extra(a, sl.B) : 0;
+          if (d + o + ex >= bc) continue;
+          const mh = modelHitBelow(a, sl.B, (m) => d + m * 10 + o + ex >= bc);
+          if (mh === null) continue;
+          const c = d + mh * 10 + o + ex; if (c < bc) { bc = c; ba = a; } }
         bestA[i][j] = ba; return bc;
       }); });
       const as = hungarianAssign(cost, E.length, slots.length);
@@ -35718,7 +35828,9 @@ pmi._lineFarPoint = null;
     const recs = [];
     for (const p of vis) {
       if (p._cutLeaf != null || p._elbowX) continue; // ビューアが作った寸法(部品を選んだとき用)は、作ったときの位置のまま
-      try { if (/diameter|radius/.test(classifyDimensionSubtype(dimSubtypeName(p)).key || '')) continue; } catch (e) { /* 長さの寸法として扱う */ }
+      // v850: 直径の寸法でも、寸法補助線2本で外径・内径を測る書き方(配管の端の φ48.6・φ41.6 など)は長さの寸法と同じく並べる
+      //  (小さい径を内側・大きい径を外側に、モデルの外へ等間隔に)。円に直接矢印を当てる書き方(寸法補助線が無い)は並べない
+      let isDia = false; try { const kk = classifyDimensionSubtype(dimSubtypeName(p)).key || ''; if (/radius/.test(kk)) continue; isDia = /diameter/.test(kk); } catch (e) { /* 長さの寸法として扱う */ }
       const info = jisDimExtensionInfo3D(p);
       if (!info || !info.exts || info.exts.length !== 2) continue;
       const A = p._dimArrowLinePoints[0], B = p._dimArrowLinePoints[1];
@@ -35734,7 +35846,7 @@ pmi._lineFarPoint = null;
       let top2 = top;
       if (top2 < 0) { try { const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) top2 = topAsmOf(+mm[1]); } catch (e) { /* 近いモデルで */ } }
       if (top2 < 0) { try { const mid = [(F[0][0] + F[1][0]) / 2, (F[0][1] + F[1][1]) / 2, (F[0][2] + F[1][2]) / 2]; const nt = nearestTriangle(T, mid); if (nt && leafOfTri) top2 = topAsmOf(leafOfTri[nt.t]); } catch (e) { top2 = -1; } }
-      recs.push({ p, info, A, B, u, e, w, wc: dot(A, w), F, own, top: top2, a0: Math.min(dot(F[0], u), dot(F[1], u)), a1: Math.max(dot(F[0], u), dot(F[1], u)), fMax: Math.max(dot(F[0], e), dot(F[1], e)), cur: dot(A, e) });
+      recs.push({ p, isDia, info, A, B, u, e, w, wc: dot(A, w), F, own, top: top2, a0: Math.min(dot(F[0], u), dot(F[1], u)), a1: Math.max(dot(F[0], u), dot(F[1], u)), fMax: Math.max(dot(F[0], e), dot(F[1], e)), cur: dot(A, e) });
     }
     // 同じモデル・同じ向き(寸法線・寸法補助線とも平行)・同じ面の寸法をまとめる
     const groups = [];
@@ -35772,24 +35884,54 @@ pmi._lineFarPoint = null;
       return true;
     };
     const first0 = Math.max(40, Math.min(150, diag * 0.06)), step = Math.max(35, Math.min(120, diag * 0.05)); // モデルから離す量・段の間隔(寸法値が読める広さ)
+    // v850: 「サブアセンブリ単体で読み込むと寸法線の位置がバラバラ」。これまでは面(奥行き)が少しでも違う寸法を別の組にして、
+    //  組ごとにモデルからの距離・段を決めていたため、同じ向きに並ぶ寸法(例: 40A 薬液供給管の 76・70・40・90・96 と 711・408)が
+    //  それぞれ勝手な位置に置かれ、正面・側面などから見ると段がそろわず、寸法値どうしも重なっていた。
+    //  JIS B 0001 11.3 d)・11.4 h)(続く寸法は一直線上に、小さい寸法を内側・大きい寸法を外側に、なるべく等しい間隔で)のとおり、
+    //  同じモデル・同じ向き(寸法線・寸法補助線とも平行)の寸法は、面が近ければ(モデルの大きさの30%以内)1つの並びにまとめ、
+    //  まとめた全体で段を決め、モデルから一番内側の段までの距離と段の間隔をそろえる
+    const sides = [];
     for (const g of groups) {
-      const sp = g.items.map((r) => [r.a0, r.a1]);
-      const gs0 = Math.min(...sp.map((x) => x[0])), gs1 = Math.max(...sp.map((x) => x[1]));
-      let E = extent(g, gs0, gs1); const fMax = Math.max(...g.items.map((r) => r.fMax)); if (!isFinite(E) || E < fMax) E = Math.max(E, fMax);
+      let sd = sides.find((x) => x.top === g.top && Math.abs(dot(x.u, g.u)) > 0.985 && dot(x.e, g.e) > 0.985 && x.gs.some((h) => Math.abs(g.wc * Math.sign(dot(h.w, g.w) || 1) - h.wc) < diag * 0.3));
+      if (!sd) { sd = { top: g.top, u: g.u, e: g.e, gs: [] }; sides.push(sd); }
+      sd.gs.push(g);
+    }
+    let sideNo = 0;
+    for (const sd of sides) {
+      const items = []; sd.gs.forEach((g, gi) => { for (const r of g.items) { r.gi = gi; items.push(r); } });
+      // 寸法線の向きをそろえて範囲を比べる(向きが逆に記録された寸法もあるため)
+      const su = sd.u, sp = items.map((r) => { const a = dot(r.F[0], su), b = dot(r.F[1], su); return [Math.min(a, b), Math.max(a, b)]; });
+      // モデルの外形: 面ごとに、その面の寸法の範囲で一番外側。まとめた全体ではその一番外側
+      let E = -Infinity;
+      for (const g of sd.gs) {
+        const gsp = g.items.map((r) => { const a = dot(r.F[0], su), b = dot(r.F[1], su); return [Math.min(a, b), Math.max(a, b)]; });
+        const gs0 = Math.min(...gsp.map((x) => x[0])), gs1 = Math.max(...gsp.map((x) => x[1]));
+        const Eg = extent({ top: g.top, u: su, e: sd.e, w: g.w, wc: g.wc }, gs0, gs1); if (isFinite(Eg) && Eg > E) E = Eg;
+      }
+      const fMax = Math.max(...items.map((r) => dot(r.F[0], sd.e) > dot(r.F[1], sd.e) ? dot(r.F[0], sd.e) : dot(r.F[1], sd.e)));
+      if (!isFinite(E) || E < fMax) E = Math.max(E, fMax);
       // 短い寸法から順に、範囲の重ならない一番内側の段へ(続く寸法は同じ段=一直線に、長い寸法は外側に)
-      const tiers = [], gapU = diag * 0.002;
-      const order = g.items.map((r, k) => k).sort((x, y) => (sp[x][1] - sp[x][0]) - (sp[y][1] - sp[y][0]) || sp[x][0] - sp[y][0]);
-      for (const k of order) { const [a0, a1] = sp[k]; let t = 0; for (; t < tiers.length; t++) if (!tiers[t].some(([b0, b1]) => a0 < b1 - gapU && b0 < a1 - gapU)) break; if (!tiers[t]) tiers[t] = []; tiers[t].push([a0, a1]); g.items[k].tier = t; }
-      // 貫通しない一番内側の位置(組ごと、段の間隔はそのまま)
+      const tiers = [], gapU = diag * 0.002, nearU = diag * 0.06;
+      const order = items.map((r, k) => k).sort((x, y) => (sp[x][1] - sp[x][0]) - (sp[y][1] - sp[y][0]) || sp[x][0] - sp[y][0]);
+      for (const k of order) {
+        const [a0, a1] = sp[k], gi = items[k].gi;
+        // 自分より内側の段で範囲が重なる寸法があれば、その外へ(内側の段に空きがあっても、重なる寸法を飛び越えて内へは入らない)。
+        // 面(奥行き)の違う寸法は、斜めから見ると横にずれて見えるので、範囲がすぐ隣(モデルの大きさの6%以内)でも同じ段にしない
+        let t = 0; for (let q = 0; q < tiers.length; q++) if (tiers[q].some(([b0, b1, g2]) => g2 === gi ? (a0 < b1 - gapU && b0 < a1 - gapU) : (a0 < b1 + nearU && b0 < a1 + nearU))) t = q + 1;
+        if (!tiers[t]) tiers[t] = []; tiers[t].push([a0, a1, gi]); items[k].tier = t;
+      }
+      // 貫通しない一番内側の位置(並び全体で、段の間隔はそのまま)
       let base = null;
-      for (let k = 0; k <= 16; k++) { const b = E + first0 + k * step * 0.5; if (g.items.every((r) => clearAt(r, b + r.tier * step))) { base = b; break; } }
+      for (let k = 0; k <= 16; k++) { const b = E + first0 + k * step * 0.5; if (items.every((r) => clearAt({ ...r, e: sd.e, cur: dot(r.A, sd.e) }, b + r.tier * step))) { base = b; break; } }
       const ok = base != null; if (!ok) base = E + first0;
-      for (const r of g.items) {
-        const c = base + r.tier * step, k = c - r.cur;
-        r.p._arrShift = Math.abs(k) < 1e-3 ? null : [r.e[0] * k, r.e[1] * k, r.e[2] * k];
-        if (!ok && !clearAt(r, c)) r.p._penBad = true; // どこへずらしても貫通する寸法は出さない
+      for (const r of items) {
+        const cur = dot(r.A, sd.e), c = base + r.tier * step, k = c - cur;
+        r.p._arrShift = Math.abs(k) < 1e-3 ? null : [sd.e[0] * k, sd.e[1] * k, sd.e[2] * k];
+        r.p._arrSide = sideNo; r.p._arrTier = r.tier; r.p._arrE = sd.e; r.p._arrPlane = r.gi;
+        if (!ok && !clearAt({ ...r, e: sd.e, cur }, c)) { if (r.isDia) { r.p._arrShift = null; r.p._arrSide = null; } else r.p._penBad = true; } // どこへずらしても貫通する寸法は出さない(直径の寸法は記録された位置のまま)
         r.p._jisExtCache = null; r.p._dimFinalRect = null; r.p._dimRectOff = null;
       }
+      sideNo++;
     }
     try { perimMatchCache = null; perimMatchRel = null; lastDeclutterStateKey = null; showAllLockKey = null; markRenderActive(400); } catch (e) { /* 次のコマで */ }
   }
@@ -35867,16 +36009,35 @@ pmi._lineFarPoint = null;
     let moved = false;
     // 画面上の寸法値の枠を、ずらした分だけ動かしながら、重なりが無くなるまで(1回の呼び出しの中で)くり返す
     for (let round = 0; round < SA_DIM_NUDGE_MAX * 2; round++) {
+      for (const q of recs) { q.withTier = false; q.follow = false; }
       const movers = new Set();
       for (let i = 0; i < recs.length; i++) for (let j = i + 1; j < recs.length; j++) {
         const a = recs[i].b, b = recs[j].b;
         if (!(a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 - 1 && b.y0 < a.y1 - 1)) continue;
+        // v850: 同じ並び・同じ段の寸法どうし(直列寸法の隣どうし)は、どちらかを段から外すと一直線にそろわなくなるのでずらさない
+        //  (寸法値の重なりは、寸法値を置くときの「近くの重ならない所へ移す」処理でよける)
+        if (recs[i].p._arrSide != null && recs[i].p._arrSide === recs[j].p._arrSide && recs[i].p._arrTier === recs[j].p._arrTier && recs[i].p._arrPlane === recs[j].p._arrPlane) continue;
         let m = len3(recs[i].p) >= len3(recs[j].p) ? recs[i] : recs[j];
+        // 同じ並びの違う段どうしは、外側の段の方をずらす(内側の段をずらすと外側の段を飛び越えてしまう)
+        if (recs[i].p._arrSide != null && recs[i].p._arrSide === recs[j].p._arrSide) m = (recs[i].p._arrTier || 0) >= (recs[j].p._arrTier || 0) ? recs[i] : recs[j];
         if ((m.p._saNudge || 0) >= SA_DIM_NUDGE_MAX || m.stuck) m = m === recs[i] ? recs[j] : recs[i];
         if ((m.p._saNudge || 0) >= SA_DIM_NUDGE_MAX || m.stuck) continue;
         movers.add(m);
+        // v850: 段の違う寸法どうし(または別の並びの寸法)が重なるときは、ずらす寸法と同じ並びで、同じ段より外側の寸法をまとめてずらす
+        //  (1つだけずらすと、一直線にそろえた段から外れて寸法線がバラバラに見えていた)。同じ段の寸法どうしのときは、これまでどおり1つだけ
+        const o = m === recs[i] ? recs[j] : recs[i];
+        if (m.p._arrSide != null && !(o.p._arrSide === m.p._arrSide && o.p._arrTier === m.p._arrTier && o.p._arrPlane === m.p._arrPlane)) m.withTier = true;
       }
       if (!movers.size) break;
+      // 同じ並びの外側の段もまとめて動かす(1回の中で同じ寸法を2回動かさない)
+      { const extra = [];
+        for (const m of movers) {
+          if (!m.withTier) continue;
+          for (const q of recs) if (q !== m && !movers.has(q) && !extra.includes(q) && q.p._arrSide === m.p._arrSide && (q.p._arrTier || 0) >= (m.p._arrTier || 0) && (q.p._saNudge || 0) < SA_DIM_NUDGE_MAX) extra.push(q);
+        }
+        for (const q of extra) { q.follow = true; movers.add(q); } }
+      const kOf = new Map(); // 同じ並びは同じ量だけずらす(段の間隔を保つ)
+      for (const m of movers) if (!m.follow) { const k0 = m.h * 2.2; const sd = m.p._arrSide; if (sd != null && m.withTier) kOf.set(sd, Math.max(kOf.get(sd) || 0, k0)); }
       for (const m of movers) {
         const p = m.p, info = jisDimExtensionInfo3D(p);
         if (!info || !info.exts.length) { m.stuck = true; continue; }
@@ -35888,7 +36049,7 @@ pmi._lineFarPoint = null;
         if (!a0 || !a1) { m.stuck = true; continue; }
         const ppu = Math.hypot(a1.x - a0.x, a1.y - a0.y); // 1(モデルの長さ)あたりの画面のpx
         if (!(ppu > 0.05)) { m.stuck = true; continue; } // 寸法補助線を真正面から見ている(ずらしても画面上でほとんど動かない)
-        const k = m.h * 2.2 / ppu;
+        const k = ((m.withTier || m.follow) && kOf.has(p._arrSide) ? kOf.get(p._arrSide) : m.h * 2.2) / ppu;
         const s0 = p._saShift || [0, 0, 0];
         p._saShift = [s0[0] + e[0] * k, s0[1] + e[1] * k, s0[2] + e[2] * k];
         p._saNudge = (p._saNudge || 0) + 1;
@@ -36142,7 +36303,7 @@ pmi._lineFarPoint = null;
       if(!saAll && el<(shownPrev?2:5)) return null;
       // JIS 11.2 b: 寸法線を僅かに超える側へ約3px延長。
       const over= el>1e-6 ? {x:s.x+(s.x-f.x)/el*3,y:s.y+(s.y-f.y)/el*3} : {x:s.x,y:s.y};
-      exts.push({feature:f,over,f3:e.feature});
+      exts.push({feature:f,over,f3:e.feature,s3:e.side});
     }
     return {a,b,exts};
   }
@@ -36188,6 +36349,94 @@ pmi._lineFarPoint = null;
     return f;
   }
   function extTouchModel(mvp, f, over, f3) { return cutLineAtModelOutline(mvp, f, over, EXT_SNAP_EXTEND_PX, f3 ? leafOfPoint3(f3) : null); }
+  // v848: 「寸法補助線を中心線まで伸ばしてください」。寸法補助線を(寸法線の側からモデルの方へ)たどって、モデルに入ってから
+  //  最初に交わる配管・エルボの中心線(一点鎖線)まで引く(モデルの外形で切らない。配管図の寸法は中心から取る)。
+  //  交点は3次元で求める(寸法補助線と中心線がほぼ直角で、最も近づく所が1mm以内・中心線の範囲内)。
+  //  寸法補助線と同じ向きの中心線(線が配管の軸の上を通るもの)は交点にしない。
+  //  エルボの所の寸法(前後の管の中心線を延ばした交点=仮想交点から取る寸法)は、その交点まで引き、交点まで中心線も延ばして描く。
+  const EXT_CL_GAP = 1.0, EXT_CL_MAX = 120, EXT_CL_VOUT = 160; // [mm] 交わりの許容差 / 寸法補助線の起点より先へ延ばす最大の長さ
+  let _extClSegs = null, _extClSrc = null;
+  function extClSegments() {
+    const CL = modelCenterLines;
+    if (_extClSrc === CL && _extClSegs) return _extClSegs;
+    const segs = [];
+    if (CL && CL.length) for (let i = 0; i < CL.length;) {
+      const occ = CL[i], n = CL[i + 1]; i += 2;
+      let prev = null;
+      for (let k = 0; k < n; k++, i += 3) {
+        const q = [CL[i], CL[i + 1], CL[i + 2]];
+        if (prev) { const v = [q[0] - prev[0], q[1] - prev[1], q[2] - prev[2]], L = Math.hypot(v[0], v[1], v[2]); if (L > 1e-6) segs.push({ occ, a: prev, w: [v[0] / L, v[1] / L, v[2] / L], L }); }
+        prev = q;
+      }
+    }
+    _extClSrc = CL; _extClSegs = segs; return segs;
+  }
+  // 寸法補助線(寸法線の側の点 s3 → 起点 f3 の向き)が交わる中心線の点の一覧(寸法線の側から近い順)
+  const _extClCache = new WeakMap();
+  function extCenterCrossings(f3, s3) {
+    if (!f3 || !s3) return [];
+    const segs = extClSegments(); if (!segs.length) return [];
+    const c0 = _extClCache.get(f3); if (c0 && c0.segs === segs && c0.s3 === s3) return c0.v;
+    const out = [];
+    const dv = [f3[0] - s3[0], f3[1] - s3[1], f3[2] - s3[2]], dl = Math.hypot(dv[0], dv[1], dv[2]);
+    if (dl > 1e-6) {
+      const d = [dv[0] / dl, dv[1] / dl, dv[2] / dl];
+      for (const sg of segs) {
+        const w = sg.w, c = d[0] * w[0] + d[1] * w[1] + d[2] * w[2];
+        if (Math.abs(c) > 0.17) continue; // ほぼ直角(約80°以上)に交わるものだけ
+        const r = [s3[0] - sg.a[0], s3[1] - sg.a[1], s3[2] - sg.a[2]], den = 1 - c * c;
+        const rw = r[0] * w[0] + r[1] * w[1] + r[2] * w[2], rd = r[0] * d[0] + r[1] * d[1] + r[2] * d[2];
+        const u = (c * rw - rd) / den, tQ = (rw - c * rd) / den; // u: 寸法線の側の点からの距離
+        if (u < 0 || u > dl + EXT_CL_MAX) continue;
+        const ov = tQ < 0 ? -tQ : tQ > sg.L ? tQ - sg.L : 0;
+        if (ov > EXT_CL_VOUT) continue;
+        const P = [s3[0] + d[0] * u, s3[1] + d[1] * u, s3[2] + d[2] * u];
+        const gap = Math.hypot(P[0] - (sg.a[0] + w[0] * tQ), P[1] - (sg.a[1] + w[1] * tQ), P[2] - (sg.a[2] + w[2] * tQ));
+        if (gap > EXT_CL_GAP) continue;
+        if (ov <= 2) { out.push({ u, p: P, occ: sg.occ }); continue; }
+        // 中心線の範囲の外(延長の上)で交わるときは、向きの違うもう1本の中心線の延長もそこを通る(エルボの仮想交点)ものだけ
+        const endOf = (g, t) => t < 0 ? g.a : [g.a[0] + g.w[0] * g.L, g.a[1] + g.w[1] * g.L, g.a[2] + g.w[2] * g.L];
+        let leg2 = null;
+        for (const g2 of segs) {
+          if (g2 === sg || Math.abs(g2.w[0] * w[0] + g2.w[1] * w[1] + g2.w[2] * w[2]) > 0.95) continue;
+          const r2 = [P[0] - g2.a[0], P[1] - g2.a[1], P[2] - g2.a[2]], t2 = r2[0] * g2.w[0] + r2[1] * g2.w[1] + r2[2] * g2.w[2];
+          const ov2 = t2 < 0 ? -t2 : t2 > g2.L ? t2 - g2.L : 0; if (ov2 > EXT_CL_VOUT) continue;
+          const gp2 = Math.hypot(r2[0] - g2.w[0] * t2, r2[1] - g2.w[1] * t2, r2[2] - g2.w[2] * t2); if (gp2 > EXT_CL_GAP) continue;
+          if (!leg2 || ov2 < leg2.ov) leg2 = { ov: ov2, a: endOf(g2, t2) };
+        }
+        if (!leg2) continue;
+        const legs = [[endOf(sg, tQ), P]]; if (leg2.ov > 2) legs.push([leg2.a, P]);
+        out.push({ u, p: P, occ: sg.occ, legs });
+      }
+      out.sort((x, y) => x.u - y.u);
+    }
+    _extClCache.set(f3, { segs, s3, v: out }); return out;
+  }
+  // 寸法補助線のモデル側の端(画面上)。中心線と交わるものは中心線まで、それ以外はモデルの外形で切った所
+  const extEndCache = new Map();
+  function extDrawEnd(mvp, ck, e, moving) {
+    const dx = e.over.x - e.feature.x, dy = e.over.y - e.feature.y, L2 = dx * dx + dy * dy;
+    if (moving && extEndCache.has(ck)) { const c = extEndCache.get(ck); if (c.cl) { const q = project(mvp, c.cl); if (q) { if (c.legs) q.legs = c.legs; return q; } } return { x: e.feature.x + dx * c.t, y: e.feature.y + dy * c.t }; }
+    const cut = extTouchModel(mvp, e.feature, e.over, e.f3);
+    let fp = cut, cl = null, legs = null;
+    // モデルに入った所(cut)から先で、最初に交わる中心線
+    const ox = -dx, oy = -dy, oL = Math.hypot(ox, oy) || 1, tc = ((cut.x - e.over.x) * ox + (cut.y - e.over.y) * oy) / oL;
+    for (const cp of extCenterCrossings(e.f3, e.s3)) {
+      const q = project(mvp, cp.p); if (!q) continue;
+      const tq = ((q.x - e.over.x) * ox + (q.y - e.over.y) * oy) / oL;
+      // モデルに入る手前(寸法線の側)の交点は使わない(途中で横切るほかの配管)。ただしエルボの仮想交点はモデルの外にあるので使う
+      if (!cp.legs && tq < tc - 3) continue;
+      if (tq < 0) continue;
+      // モデルに入ってから中心線までが長すぎる(3次元で110mm超・画面で80px超)ものは使わない(手前のほかの部品に当たっているときなど)
+      const q2 = project(mvp, [cp.p[0] - (e.f3[0] - e.s3[0]) * 0.01, cp.p[1] - (e.f3[1] - e.s3[1]) * 0.01, cp.p[2] - (e.f3[2] - e.s3[2]) * 0.01]);
+      const pxPerMm = q2 ? Math.hypot(q.x - q2.x, q.y - q2.y) / (0.01 * Math.hypot(e.f3[0] - e.s3[0], e.f3[1] - e.s3[1], e.f3[2] - e.s3[2])) : 0;
+      if (tq > tc + 80 || (pxPerMm > 1e-6 && (tq - tc) / pxPerMm > 110)) break;
+      fp = q; cl = cp.p; legs = cp.legs || null; if (legs) fp.legs = legs;
+      break;
+    }
+    extEndCache.set(ck, { t: L2 > 1e-9 ? ((fp.x - e.feature.x) * dx + (fp.y - e.feature.y) * dy) / L2 : 0, cl, legs });
+    return fp;
+  }
   // v820: 3次元の点(寸法補助線の起点)がある部品(末端のオカレンス番号)。分からなければ -2
   const _leafOfPtCache = new WeakMap();
   function leafOfPoint3(p) {
@@ -36245,11 +36494,9 @@ pmi._lineFarPoint = null;
       // v633: 回している間は、止まっていたときに求めた「寸法補助線をモデルの外形で切る位置」(線の上の割合)を使う(毎コマ調べ直すと重いため)
       for (let ei = 0; ei < g.exts.length; ei++) {
         const e = g.exts[ei], ck = pmi.id + ':' + ei;
-        const dx = e.over.x - e.feature.x, dy = e.over.y - e.feature.y, L2 = dx * dx + dy * dy;
-        let fp;
-        if (movingJ && extCutCache.has(ck)) { const t = extCutCache.get(ck); fp = { x: e.feature.x + dx * t, y: e.feature.y + dy * t }; }
-        else { fp = extTouchModel(mvp, e.feature, e.over, e.f3); extCutCache.set(ck, L2 > 1e-9 ? ((fp.x - e.feature.x) * dx + (fp.y - e.feature.y) * dy) / L2 : 0); }
+        const fp = extDrawEnd(mvp, ck, e, movingJ); // v848: 中心線と交わる寸法補助線は中心線まで
         draw(fp, e.over, 'jis-dim-extension');
+        if (fp.legs) for (const lg of fp.legs) draw(project(mvp, lg[0]), project(mvp, lg[1]), 'jis-center-line'); // v848: エルボの仮想交点まで中心線を延ばす
       }
       if (pmi._extraLines) for (const x of pmi._extraLines) draw(project(mvp, x.a), project(mvp, x.b), x.k === 'm' ? 'jis-center-mark' : x.k === 'd' ? 'jis-dim-line' : 'jis-center-line'); // v748 / v752: d=寸法線の延長
     }
@@ -36629,8 +36876,149 @@ pmi._lineFarPoint = null;
     for (const k of Object.keys(viewBinState)) delete viewBinState[k];
     weldFinalSeq = 0; resolveSeq = 0;
   }
+  // v851: 「止めた後の置き場所の決め直し」(同じコマで何回も描き直して落ち着かせる計算)を、何コマかに分けて進められるようにした。
+  //  PMIが多いと1回で数百msかかり、その間モデルが固まっていた。計算の手順・回数・結果はこれまでと同じで、
+  //  1コマで終わらないときは、終わるまで前の画面(PMIの絵)をそのまま見せておき、決まった置き場所にパッと差し替える。
+  //  途中でまた回し始めたら、計算をやめてすぐ回転に応える(止めたら最初から決め直す)。
+  function* settleGen(job) {
+        // 置き場所の比べ方: 1px未満のわずかな揺れは同じとみなす(2px単位)
+        const sigOf = () => { let z = ''; for (const [id, el] of markerEls) { const st = el.style; z += id + ':' + st.display + st.visibility + (st.opacity === '' ? '1' : (+st.opacity).toFixed(1)) + ':' + Math.round((parseFloat(st.left) || 0) / 2) + ',' + Math.round((parseFloat(st.top) || 0) / 2) + st.transform + '|'; } return z; };
+        const sig0 = sigOf(); let sig = sig0;
+        const tB = performance.now();
+        const noop = () => {};
+        const pass = (drawGl) => {
+          pmiSliceCut = false;
+          const rafSaved = window.requestAnimationFrame;
+          window.requestAnimationFrame = () => 0; // 次のコマの予約は最初の1回だけにする
+          if (!drawGl) { gl.drawArrays = noop; gl.drawElements = noop; gl.clear = noop; } // 置き場所の計算だけ(モデルの描画は最後に1回)
+          try { _cvCache = null; renderFrame(); } finally { window.requestAnimationFrame = rafSaved; if (!drawGl) { delete gl.drawArrays; delete gl.drawElements; delete gl.clear; } }
+        };
+        let passes = 0, settled = false, how = 'timeout';
+        const seen = new Set([sig]);
+        const canonNow = pmiCanonFrames > 0; // v847
+        // v847: 1回目の計算で寸法の置き場所が決まったので、照合番号・注記・溶接記号の記録をもう一度消し、決まった寸法を前提に決め直す
+        //  (1回目は、寸法の画面上の位置がまだ前の状態のまま読まれることがあるため)
+        if (canonNow && pmiCanonPhase === 1) { pmiCanonPhase = 0; pmiCanonReset(true); sig = sigOf(); seen.clear(); seen.add(sig); }
+        const hist = [sig];
+        const passOnce = () => { pmiBurstMode = true; pmiCanonExact = canonNow; try { pass(false); } finally { pmiBurstMode = false; pmiCanonExact = false; } passes++; };
+        for (let k = 0; k < (canonNow ? PMI_CANON_PASSES : SETTLE_PASSES); k++) { // v840: 時間(0.4秒)ではなく回数で打ち切る
+          passOnce(); yield;
+          const s2 = sigOf();
+          if (s2 === sig && !pmiSliceCut) { settled = true; how = 'stable'; break; }
+          // 前に出た置き場所に戻った(2つの置き場所を行き来している)ときは、そこで決める
+          if (s2 !== sig && seen.has(s2) && !pmiSliceCut) {
+            sig = s2;
+            // v847: 決め直しのときは、行き来している置き場所のうち、どこから回り始めても同じものを選ぶ(入った位置で結果が変わらないように)
+            if (canonNow) {
+              const cyc = hist.slice(hist.indexOf(s2));
+              let target = cyc[0]; for (const c of cyc) if (c < target) target = c;
+              for (let g = 0; g <= cyc.length && sig !== target; g++) { passOnce(); yield; sig = sigOf(); }
+            }
+            settled = true; how = 'cycle'; break;
+          }
+          seen.add(s2); hist.push(s2);
+          sig = s2;
+        }
+        if (canonNow && !settled) { settled = true; how = 'cap'; } // 決め直しは、このコマで必ず決めきる(次のコマに持ち越すと、端末の速さで結果が変わる)
+        // v847: 落ち着いたあとの手直し(記号どうしの重なり・指示線の交差を直す処理)も、何コマにも分けずに同じコマの中で終わらせる
+        //  (コマの数=端末の速さで結果が変わらないように)
+        if (settled) {
+          for (let k = 0; k < 8; k++) {
+            const sB = sigOf();
+            pmiCanonExact = canonNow;
+            try { pass(false); } finally { pmiCanonExact = false; }
+            passes++; yield;
+            const sA = sigOf();
+            if (sA === sB && !lfJob && !pmiSliceCut) break;
+            if (sA !== sB) sig = sA;
+          }
+        }
+        if (pmiCanonFrames > 0) { pmiCanonFrames = 0; if (settled) pmiCanonHold = true; }
+        // 落ち着いた置き場所で確定し、次のコマからは視点などが変わるまで置き直さない(止めた後に動かない)
+        if (settled) { declutterSettleUntil = 0; }
+        job.finishing = true; // v851: ここから先は同じコマで終える(画面の差し替えと同時にモデルを描き直す)
+        if (passes && sig !== sig0) pass(true); // 落ち着いた置き場所で、モデル(継ぎ目のハイライトなど)を描き直す
+        window.__settleStat = { passes, ms: Math.round(performance.now() - tB), how };
+  }
+
+  const SETTLE_FIRST_BUDGET_MS = 20, SETTLE_SLICE_MS = 10; // v851: 決め直しに1コマで使う時間の目安(最初のコマ/続きのコマ)
+  const SETTLE_HOLD_LAYERS = ['centerLinesSvg', 'declutterLines', 'dimensionJisLines', 'noteOutlines', 'markers'];
+  let settleJob = null;
+  // 決め直しの途中のコマでは、ほかの処理が予約した「次のコマでの処理」も待たせ、決め直しが終わった次のコマで行う
+  //  (同じコマで計算していたときと同じ順番にする)
+  const __nativeRaf = window.requestAnimationFrame.bind(window);
+  const settleRafQ = [];
+  window.requestAnimationFrame = (cb) => __nativeRaf((t) => { if (settleJob && cb !== render) { settleRafQ.push(cb); return; } cb(t); });
+  function settleFlushRaf() { for (const cb of settleRafQ.splice(0)) window.requestAnimationFrame(cb); }
+  function settleStart() {
+    const job = { vtEnd: null, finishing: false, snap: [], held: false, size: canvas.clientWidth + 'x' + canvas.clientHeight };
+    // 決め直しを始める前の画面(PMIの絵)を写しておく(1コマで終わらなかったときに、終わるまでこれを見せる)
+    for (const id of SETTLE_HOLD_LAYERS) { const el = document.getElementById(id); if (el) job.snap.push({ live: el, clone: null, op: el.style.opacity }); }
+    for (const o of job.snap) o.clone = o.live.cloneNode(true);
+    job.gen = settleGen(job);
+    settleJob = job;
+    if (!pmiFirstGate) { pmiFirstGate = true; job.gate = true; } // 決め直しの途中で、タイマーなどの処理が割り込まないように待たせる(同じコマで計算していたときと同じ)
+  }
+  function settleShowHold(job, on) { // on: 写しを見せる(本物は見えなくする) / off: 本物に戻す
+    if (on === job.held) return;
+    job.held = on;
+    for (const o of job.snap) {
+      if (on) { o.clone.style.pointerEvents = 'none'; o.clone.setAttribute('data-settle-hold', '1'); o.live.after(o.clone); o.live.style.opacity = '0'; }
+      else { o.clone.remove(); o.live.style.opacity = o.op; }
+    }
+  }
+  function settleDetachHold(job) { for (const o of job.snap) if (o.clone.parentNode) o.clone.remove(); } // 計算の間は写しをはずす(本物だけを数える・測る)
+  function settleAttachHold(job) { if (job.held) for (const o of job.snap) if (!o.clone.parentNode) o.live.after(o.clone); }
+  function settleAbort() { const job = settleJob; if (!job) return; settleJob = null; try { settleShowHold(job, false); } catch (e) { /* そのまま */ } if (job.gate) pmiFirstGateRelease(); settleFlushRaf(); }
+  // 決め直しを budget ms ほど進める。終わったら true
+  function settleRun(budget, schedule, mayWait) { // mayWait: 時間が残っていなければ、このコマでは計算を始めない // schedule: このコマの次のコマの予約をここでする(ふつうの描画を通らなかったコマ)
+    const job = settleJob; if (!job) return true;
+    const t0 = __perf.now(); // 1コマで使う時間は本当の時計で測る(計算用の時計は進めない)
+    // 計算用の時計(v840)は、前のコマで止めたところから続ける(コマの間の待ち時間は無かったことにして、
+    //  同じコマで続けて計算したときと同じ時刻・同じ打ち切り位置になるようにする)
+    if (job.vtEnd !== null) { vtBase = job.vtEnd; vtTicks = 0; }
+    settleDetachHold(job);
+    let done = false;
+    try {
+      while (!(mayWait && __perf.now() - t0 >= budget)) {
+        mayWait = true; // 2回目からは時間を見る(続きのコマでは少なくとも1回は進める)
+        const r = job.gen.next();
+        if (r.done) { done = true; break; }
+        if (job.finishing) mayWait = false; // 終わりの処理はこのコマで続けて行う
+      }
+    } catch (e) { console.warn('置き場所の決め直しに失敗', e); done = true; }
+    job.vtEnd = vtBase + vtTicks * VT_Q;
+    if (schedule) requestAnimationFrame(render);
+    if (done) { settleJob = null; settleShowHold(job, false); settleFlushRaf(); return true; }
+    settleShowHold(job, true); settleAttachHold(job);
+    markRenderActive(150);
+    return false;
+  }
+  // v851: 1コマの描画(と決め直し)が終わったあとの後片付け(以前は renderInner の中に直接書いていた。中身は同じ)
+  function renderPostSteps() {
+    if (document.body.classList.contains('pmi-first-hold')) document.body.classList.remove('pmi-first-hold'); // v834: 置き場所が決まったPMIを一斉に出す
+    pmiFirstGateRelease(); // v836
+    if (!isUserViewMoving(performance.now())) { try { for (const [id, o] of leaderFix) { if (o.vk !== leaderFixVk) continue; const m = markerEls.get(id); if (m && m.style.display !== 'none' && Math.abs((parseFloat(m.style.left) || 0) - o.x) > 0.5) { markRenderActive(150); break; } } } catch (eLF) { /* そのまま */ } } // v840
+    { // v839: 記号を隠したのに指示線だけ残っている(同じコマのあとの処理で隠した)ときは、その指示線を消す
+      try { const sv = document.getElementById('declutterLines'); if (sv) for (const el of sv.querySelectorAll('[data-p]')) { const m = markerEls.get(el.getAttribute('data-p')); if (!m || m.style.display === 'none' || m.style.visibility === 'hidden') el.remove(); } } catch (eDL) { /* そのまま */ }
+    }
+    if (cutFreezeArm) { cutFreezeArm = false; cutListFreeze = true; cutFreezeSig = null; } // v836
+  }
   function render() { vtEnter(); try { return renderInner(); } finally { vtExit(); } } // v840
   function renderInner() {
+    // v851: 止めた後の決め直しが前のコマから続いているときは、その続きだけを進める(このコマの時刻・コマ数などは進めず、
+    //  同じコマの中で続けて計算したときと同じ結果になるようにする)。また回し始めたら、やめてすぐ回転に応える。
+    if (settleJob) {
+      const sj = settleJob;
+      if (isUserViewMoving(performance.now()) || pmiGeometryDirty || showAllAtOnce || sj.size !== canvas.clientWidth + 'x' + canvas.clientHeight || window.__lcJob) settleAbort();
+      else {
+        const rjT0 = performance.now();
+        _cvCache = null; _cvCacheOn = true;
+        try { if (settleRun(SETTLE_SLICE_MS, true)) renderPostSteps(); }
+        finally { _cvCacheOn = false; _cvCache = null; lastRenderJsMs = performance.now() - rjT0; if (perfOverlayOn) perfRecord(rjT0, lastRenderJsMs); }
+        return;
+      }
+    }
     if (cutListFreeze && !modelFirstFrame && !pmiFirstGate) {
       const sg = canvas.clientWidth + 'x' + canvas.clientHeight + '|' + ((typeof hoverDimId !== 'undefined') ? hoverDimId : '');
       if (cutFreezeSig === null) cutFreezeSig = sg;
@@ -36643,7 +37031,7 @@ pmi._lineFarPoint = null;
       if (gap > 0 && gap < 1500) pmiFrameGapMs = pmiFrameGapMs * 0.7 + gap * 0.3; } // v624
     // v511: 描画中だけcanvasの大きさを使い回す(cvSize()参照)
     _cvCache = null; _cvCacheOn = true;
-    const rjT0 = performance.now();
+    const rjT0 = performance.now(); const rjReal0 = __perf.now();
     try {
       pmiSliceCut = false;
       frameWasModelOnly = false;
@@ -36674,72 +37062,12 @@ pmi._lineFarPoint = null;
       // 寸法値などの画面上の大きさが1コマ遅れて反映されるため)。止まっている間は、画面に出す前に
       // 同じコマの中で置き場所の計算を、結果が変わらなくなるまで(時間切れの続きも含めて)繰り返し、
       // 落ち着いた位置を最初から表示する。回している間はこれまでどおり1回だけ(重くしない)。
-      if (!frameWasModelOnly && !showAllAtOnce && !pmiCanonHold && !isUserViewMoving(performance.now()) && (performance.now() < declutterSettleUntil || pmiSliceCut)) {
-        // 置き場所の比べ方: 1px未満のわずかな揺れは同じとみなす(2px単位)
-        const sigOf = () => { let z = ''; for (const [id, el] of markerEls) { const st = el.style; z += id + ':' + st.display + st.visibility + (st.opacity === '' ? '1' : (+st.opacity).toFixed(1)) + ':' + Math.round((parseFloat(st.left) || 0) / 2) + ',' + Math.round((parseFloat(st.top) || 0) / 2) + st.transform + '|'; } return z; };
-        const sig0 = sigOf(); let sig = sig0;
-        const tB = performance.now();
-        const rafSaved = window.requestAnimationFrame;
-        const noop = () => {};
-        const pass = (drawGl) => {
-          pmiSliceCut = false;
-          window.requestAnimationFrame = () => 0; // 次のコマの予約は最初の1回だけにする
-          if (!drawGl) { gl.drawArrays = noop; gl.drawElements = noop; gl.clear = noop; } // 置き場所の計算だけ(モデルの描画は最後に1回)
-          try { _cvCache = null; renderFrame(); } finally { window.requestAnimationFrame = rafSaved; if (!drawGl) { delete gl.drawArrays; delete gl.drawElements; delete gl.clear; } }
-        };
-        let passes = 0, settled = false, how = 'timeout';
-        const seen = new Set([sig]);
-        const canonNow = pmiCanonFrames > 0; // v847
-        // v847: 1回目の計算で寸法の置き場所が決まったので、照合番号・注記・溶接記号の記録をもう一度消し、決まった寸法を前提に決め直す
-        //  (1回目は、寸法の画面上の位置がまだ前の状態のまま読まれることがあるため)
-        if (canonNow && pmiCanonPhase === 1) { pmiCanonPhase = 0; pmiCanonReset(true); sig = sigOf(); seen.clear(); seen.add(sig); }
-        const hist = [sig];
-        const passOnce = () => { pmiBurstMode = true; pmiCanonExact = canonNow; try { pass(false); } finally { pmiBurstMode = false; pmiCanonExact = false; } passes++; };
-        for (let k = 0; k < (canonNow ? PMI_CANON_PASSES : SETTLE_PASSES); k++) { // v840: 時間(0.4秒)ではなく回数で打ち切る
-          passOnce();
-          const s2 = sigOf();
-          if (s2 === sig && !pmiSliceCut) { settled = true; how = 'stable'; break; }
-          // 前に出た置き場所に戻った(2つの置き場所を行き来している)ときは、そこで決める
-          if (s2 !== sig && seen.has(s2) && !pmiSliceCut) {
-            sig = s2;
-            // v847: 決め直しのときは、行き来している置き場所のうち、どこから回り始めても同じものを選ぶ(入った位置で結果が変わらないように)
-            if (canonNow) {
-              const cyc = hist.slice(hist.indexOf(s2));
-              let target = cyc[0]; for (const c of cyc) if (c < target) target = c;
-              for (let g = 0; g <= cyc.length && sig !== target; g++) { passOnce(); sig = sigOf(); }
-            }
-            settled = true; how = 'cycle'; break;
-          }
-          seen.add(s2); hist.push(s2);
-          sig = s2;
-        }
-        if (canonNow && !settled) { settled = true; how = 'cap'; } // 決め直しは、このコマで必ず決めきる(次のコマに持ち越すと、端末の速さで結果が変わる)
-        // v847: 落ち着いたあとの手直し(記号どうしの重なり・指示線の交差を直す処理)も、何コマにも分けずに同じコマの中で終わらせる
-        //  (コマの数=端末の速さで結果が変わらないように)
-        if (settled) {
-          for (let k = 0; k < 8; k++) {
-            const sB = sigOf();
-            pmiCanonExact = canonNow;
-            try { pass(false); } finally { pmiCanonExact = false; }
-            passes++;
-            const sA = sigOf();
-            if (sA === sB && !lfJob && !pmiSliceCut) break;
-            if (sA !== sB) sig = sA;
-          }
-        }
-        if (pmiCanonFrames > 0) { pmiCanonFrames = 0; if (settled) pmiCanonHold = true; }
-        // 落ち着いた置き場所で確定し、次のコマからは視点などが変わるまで置き直さない(止めた後に動かない)
-        if (settled) { declutterSettleUntil = 0; }
-        if (passes && sig !== sig0) pass(true); // 落ち着いた置き場所で、モデル(継ぎ目のハイライトなど)を描き直す
-        window.__settleStat = { passes, ms: Math.round(performance.now() - tB), how };
+      if (!frameWasModelOnly && !settleJob && !showAllAtOnce && !pmiCanonHold && !(pmiPointerHeld && __perf.now() - pmiPressAt < HELD_STILL_MS) && !isUserViewMoving(performance.now()) && (performance.now() < declutterSettleUntil || pmiSliceCut)) {
+        // v851: 押した直後(これから回すところ)は始めない。1コマで使う時間は、このコマの描画にかかった時間も含めて数える
+        settleStart();
+        settleRun(SETTLE_FIRST_BUDGET_MS - (__perf.now() - rjReal0), false, true);
       }
-      if (!frameWasModelOnly && document.body.classList.contains('pmi-first-hold')) document.body.classList.remove('pmi-first-hold'); // v834: 置き場所が決まったPMIを一斉に出す
-      if (!frameWasModelOnly) pmiFirstGateRelease(); // v836
-      if (!frameWasModelOnly && !isUserViewMoving(performance.now())) { try { for (const [id, o] of leaderFix) { if (o.vk !== leaderFixVk) continue; const m = markerEls.get(id); if (m && m.style.display !== 'none' && Math.abs((parseFloat(m.style.left) || 0) - o.x) > 0.5) { markRenderActive(150); break; } } } catch (eLF) { /* そのまま */ } } // v840
-      if (!frameWasModelOnly) { // v839: 記号を隠したのに指示線だけ残っている(同じコマのあとの処理で隠した)ときは、その指示線を消す
-        try { const sv = document.getElementById('declutterLines'); if (sv) for (const el of sv.querySelectorAll('[data-p]')) { const m = markerEls.get(el.getAttribute('data-p')); if (!m || m.style.display === 'none' || m.style.visibility === 'hidden') el.remove(); } } catch (eDL) { /* そのまま */ }
-      }
-      if (!frameWasModelOnly && cutFreezeArm) { cutFreezeArm = false; cutListFreeze = true; cutFreezeSig = null; } // v836
+      if (!frameWasModelOnly && !settleJob) renderPostSteps(); // v851: 下の関数にまとめた(決め直しを何コマかに分けたときは、終わったコマで行う)
     } finally { _cvCacheOn = false; _cvCache = null; lastRenderJsMs = performance.now() - rjT0; if (perfOverlayOn) perfRecord(rjT0, lastRenderJsMs); }
   }
   function renderFrame() {
@@ -39939,6 +40267,33 @@ pmi._lineFarPoint = null;
                 //  外へ出さず、いつも同じ位置(STEPに記録された位置、無ければ寸法線の中央)に置く(手で動かしたときだけ動く)
                 // v805: 「21の数字のところの寸法線がない」。数値の位置は動かさないが、記録された位置が寸法補助線の外
                 //  (狭い寸法)のときは、JIS B 0001 のとおり寸法線を数値の下まで延長して描く(数値が寸法線から浮かない)
+                // v850: 「寸法線の位置がバラバラ」。直列寸法を一直線にそろえたまま、狭い寸法の数値がとなりの寸法の数値と重なるときは、
+                //  寸法線から離れる向き(寸法線に直角)にだけ数値を1段ずつ上げ、寸法線の中央から数値まで引出線を引く
+                //  (JIS B 0001 11.4: 狭い所の寸法は引出線を用いて記入してよい。寸法線に沿って左右には動かさない)
+                if (DIM_NEVER_SHIFT && rawLineLen > 1e-6 && pmi._arrSide != null) {
+                  const hw1 = Math.abs(dimTextMat.a) * W / 2 + Math.abs(dimTextMat.c) * H / 2, hh1 = Math.abs(dimTextMat.b) * W / 2 + Math.abs(dimTextMat.d) * H / 2;
+                  // 同じ並び・同じ段・同じ面の寸法(一直線に並んだ直列寸法)の数値とだけ比べる(段の違う寸法との重なりは段ごとずらしてよける)
+                  const sameRow = (q) => q && q._arrSide === pmi._arrSide && q._arrTier === pmi._arrTier && q._arrPlane === pmi._arrPlane;
+                  const hitR = (cx, cy) => { for (const r of dimPlacedRects) if (sameRow(r.p) && cx - hw1 < r.r + 2 && cx + hw1 > r.l - 2 && cy - hh1 < r.b + 1 && cy + hh1 > r.t - 1) return true; return false; };
+                  // 数値がモデルの上に重なるときも同じように上げる(JIS B 0060-1 7.2: 寸法数値はモデルの内部に記入しない)
+                  let covL = null; try { covL = getScreenCover(mvp); } catch (e) { covL = null; }
+                  const onM = (cx, cy) => { if (!covL) return false; let n = 0; for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) if (covL.atFine(cx - hw1 + hw1 * 2 * (i + 0.5) / 3, cy - hh1 + hh1 * 2 * (j + 0.5) / 2)) n++; return n >= 3; };
+                  if (hitR(markerLeft, markerTop) || onM(markerLeft, markerTop)) {
+                    const mx = p0.x + dx * tAlong, my = p0.y + dy * tAlong;
+                    // 上げる向きは、モデルから離れる側(寸法補助線を出す向き)。数値の置き側がモデル側のときは、寸法線の反対側(外側)へ出す
+                    let sgn = 1;
+                    try { const E3 = pmi._arrE, A3 = pmi._dimArrowLinePoints; if (E3 && A3 && A3.length === 2) { const m3 = [(A3[0][0] + A3[1][0]) / 2, (A3[0][1] + A3[1][1]) / 2, (A3[0][2] + A3[1][2]) / 2], L3 = Math.hypot(A3[1][0] - A3[0][0], A3[1][1] - A3[0][1], A3[1][2] - A3[0][2]) || 1; const s0 = project(mvp, m3), s1 = project(mvp, [m3[0] + E3[0] * L3, m3[1] + E3[1] * L3, m3[2] + E3[2] * L3]); if (s0 && s1 && (s1.x - s0.x) * nX + (s1.y - s0.y) * nY < 0) sgn = -1; } } catch (e) { sgn = 1; }
+                    const stepP = (halfHPerp + halfWPerp) * 2 + 3;
+                    for (let k = 1; k <= 3; k++) {
+                      const dd = sgn > 0 ? off + stepP * k : -(off + stepP * (k - 1) + (halfHPerp + halfWPerp) * 2 + 2);
+                      const cx = mx + nX * dd, cy = my + nY * dd;
+                      if ((hitR(cx, cy) || onM(cx, cy)) && k < 3) continue;
+                      const endO = Math.abs(dd) - (halfHPerp + halfWPerp) - 1;
+                      dimExtSegs.push({ x1: mx, y1: my, x2: mx + nX * endO * Math.sign(dd), y2: my + nY * endO * Math.sign(dd), sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi, lead: true });
+                      markerLeft = cx; markerTop = cy; break;
+                    }
+                  }
+                }
                 if (DIM_NEVER_SHIFT && rawLineLen > 1e-6) {
                   const lo = tIn - aH, hi = tIn + aH, EXT_PAD = 3;
                   if (lo < -1) dimExtSegs.push({ x1: p0.x, y1: p0.y, x2: p0.x + lx * (lo - EXT_PAD), y2: p0.y + ly * (lo - EXT_PAD), sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi });
@@ -40149,7 +40504,7 @@ pmi._lineFarPoint = null;
             }
             marker.style.left = markerLeft + 'px';
             marker.style.top = markerTop + 'px';
-            if (placedHW > 0 && placedHH > 0) dimPlacedRects.push({ l: markerLeft - placedHW, r: markerLeft + placedHW, t: markerTop - placedHH, b: markerTop + placedHH });
+            if (placedHW > 0 && placedHH > 0) dimPlacedRects.push({ l: markerLeft - placedHW, r: markerLeft + placedHW, t: markerTop - placedHH, b: markerTop + placedHH, p: pmi });
             pmi._dimQuad = (dimQ && placedHW > 0) ? { cx: markerLeft, cy: markerTop, ux: dimQ.ux, uy: dimQ.uy, vx: dimQ.vx, vy: dimQ.vy } : (dimQx ? pmi._dimQuad : null); pmi._dimQuadF = pmiSmoothFrame; // v731q
             if (dimQ && placedHW > 0) dimPlacedQuads.push({ cx: markerLeft, cy: markerTop, ux: dimQ.ux, uy: dimQ.uy, vx: dimQ.vx, vy: dimQ.vy, r: Math.hypot(Math.abs(dimQ.ux) + Math.abs(dimQ.vx), Math.abs(dimQ.uy) + Math.abs(dimQ.vy)) }); // v731q
             // v386: 寸法値を最終的な位置・向き・大きさに置いた直後の、画面上の
