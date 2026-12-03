@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v856</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v858</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11457,6 +11457,34 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     return (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 8 && cy <= r.bottom + 8) ? p : null;
   }
   function dimDirectMove(p, dxPix, dyPix) {
+    // v858: 寸法線と直角の向きの動きは、寸法線ごと平行に動かす(寸法補助線の向き)
+    try {
+      const ed = dimExtDir3(p), P = dimPtsSA(p);
+      if (ed && P && P.length === 2 && lastMVP) {
+        const a0 = project(lastMVP, P[0]), b0 = project(lastMVP, P[1]), k = Math.max(boundsRadius * 0.02, 1);
+        const e1 = project(lastMVP, [P[0][0] + ed[0] * k, P[0][1] + ed[1] * k, P[0][2] + ed[2] * k]);
+        if (a0 && b0 && e1) {
+          let wx = b0.x - a0.x, wy = b0.y - a0.y; const wl = Math.hypot(wx, wy);
+          const vx = (e1.x - a0.x) / k, vy = (e1.y - a0.y) / k; // 寸法補助線の向きに1mm動かしたときの画面上の動き
+          if (wl > 1e-6 && Math.hypot(vx, vy) > 1e-4) {
+            wx /= wl; wy /= wl;
+            const det = wx * vy - wy * vx;
+            if (Math.abs(det) > 0.15 * Math.hypot(vx, vy)) {
+              const al = (dxPix * vy - dyPix * vx) / det, be = (wx * dyPix - wy * dxPix) / det; // 画面の動き = al*(寸法線の向き) + be*(1mmの動き)
+              if (be) {
+                userDimShiftEnsure();
+                const id = String(p.id), u = userDimShifts.get(id) || [0, 0, 0];
+                userDimShifts.set(id, [u[0] + ed[0] * be, u[1] + ed[1] * be, u[2] + ed[2] * be]);
+                userDimShiftSave();
+                p._userShiftMoved = true;
+              }
+              dxPix = al * wx; dyPix = al * wy;
+              if (Math.hypot(dxPix, dyPix) < 0.01) { try { rebuildPmiLineBuffer(p); } catch (err) {} markRenderActive(400); return; }
+            }
+          }
+        }
+      }
+    } catch (err) { /* これまでどおり数値だけ動かす */ }
     const anchorLocal = p._markerAnchor || p.anchor; if (!anchorLocal) return;
     const offset = posOffsets.get(p.id) || zeroOffset();
     const basis = computeDragBasis(anchorLocal, offset); if (!basis) return;
@@ -11571,7 +11599,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       const dd = dimDirect; dimDirect = null;
       if (canvas._dimGrab) canvas.style.cursor = 'grab';
       if (!dd.moved) handleTap(e.clientX, e.clientY);
-      else if (!window.__dimDirectToldOnce) { window.__dimDirectToldOnce = true; try { showToast('寸法の数値を動かしました(PMI一覧の「位置リセット」で元に戻せます)'); } catch (err) { /* そのまま */ } }
+      else if (!window.__dimDirectToldOnce) { window.__dimDirectToldOnce = true; try { showToast('寸法を動かしました(PMI一覧の「位置リセット」で元に戻せます)'); } catch (err) { /* そのまま */ } }
       return;
     }
     if (e.pointerId === dimScrubPointerId || dimScrubTimer) endDimScrub(); // v381
@@ -17738,7 +17766,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   });
 
   document.getElementById('resetPosBtn').addEventListener('click', () => {
-    if (posOffsets.size === 0 && lineEndOffsets.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
+    userDimShiftEnsure(); // v858: ずらした寸法も元に戻す
+    if (posOffsets.size === 0 && lineEndOffsets.size === 0 && userDimShifts.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
+    userDimShifts = new Map(); userDimShiftSave();
     posOffsets = new Map();
     lineEndOffsets = new Map();
     for (const pmi of pmiList) rebuildPmiLineBuffer(pmi);
@@ -35901,9 +35931,37 @@ pmi._lineFarPoint = null;
   //  寸法線ごと寸法補助線の向き(モデルから離れる側)へ平行にずらし、モデルにぶつからない一番近い位置に置く(向きによらず同じ位置)。
   //  寸法補助線は、測っている部品からずらした寸法線まで引く。ずらしてもぶつかる寸法はそのまま(その角度では画面の判定で隠す)
   function saDimShiftOf(pmi) {
-    const p = dimPenShift(pmi), s = (showAllAtOnce && pmi && pmi._saShift) ? pmi._saShift : null;
-    if (p && s) return [p[0] + s[0], p[1] + s[1], p[2] + s[2]];
-    return p || s;
+    const p = dimPenShift(pmi), s = (showAllAtOnce && pmi && pmi._saShift) ? pmi._saShift : null, u = userDimShiftOf(pmi);
+    let r = p && s ? [p[0] + s[0], p[1] + s[1], p[2] + s[2]] : (p || s);
+    if (u) r = r ? [r[0] + u[0], r[1] + u[1], r[2] + u[2]] : u;
+    return r;
+  }
+  // v858: 「寸法の位置を自分で調節したい」。選んだ寸法の数値をドラッグしたとき、寸法線と直角の向き(寸法補助線の向き)の動きは
+  //  寸法線ごと(寸法線・寸法値・矢印・寸法補助線の長さ)平行に動かす。動かした量はファイルごとにブラウザに覚え、次に開いたときも同じ位置にする
+  //  (PMI一覧の「位置リセット」で元に戻る)。寸法線に沿った向きの動きは、これまでどおり数値だけを動かす。
+  let userDimShifts = new Map(), userDimShiftKey = null;
+  function userDimShiftStoreKey() { try { return 'pmiViewer.dimShift:' + savedViewFileKey(); } catch (e) { return null; } }
+  function userDimShiftEnsure() {
+    const k = userDimShiftStoreKey();
+    if (k === userDimShiftKey) return;
+    userDimShiftKey = k; userDimShifts = new Map();
+    try { const o = k && JSON.parse(localStorage.getItem(k) || 'null'); if (o && typeof o === 'object') for (const id in o) { const v = o[id]; if (Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) userDimShifts.set(id, v); } } catch (e) { /* そのまま */ }
+  }
+  function userDimShiftSave() {
+    try { if (!userDimShiftKey) return; if (!userDimShifts.size) { localStorage.removeItem(userDimShiftKey); return; } const o = {}; for (const [id, v] of userDimShifts) o[id] = v; localStorage.setItem(userDimShiftKey, JSON.stringify(o)); } catch (e) { /* 覚えられなくてもよい */ }
+  }
+  function userDimShiftOf(pmi) {
+    if (!pmi || pmi.category !== 'dimension') return null;
+    userDimShiftEnsure();
+    return userDimShifts.size ? (userDimShifts.get(String(pmi.id)) || null) : null;
+  }
+  // 寸法補助線の向き(寸法線の側へ向かう単位ベクトル)。無ければ null
+  function dimExtDir3(pmi) {
+    try {
+      const info = jisDimExtensionInfo3D(pmi); const e = info && info.exts && info.exts[0]; if (!e) return null;
+      const v = [e.side[0] - e.feature[0], e.side[1] - e.feature[1], e.side[2] - e.feature[2]], L = Math.hypot(v[0], v[1], v[2]);
+      return L > 1e-9 ? [v[0] / L, v[1] / L, v[2] / L] : null;
+    } catch (e) { return null; }
   }
   // v821: 2つの部品が同じモデル(最上位の下のサブアセンブリ)に入っているか。STEPを1つだけ開いたとき(サブアセンブリが無いとき)は同じとみなす
   let _topAsmCache = null;
@@ -36552,28 +36610,69 @@ pmi._lineFarPoint = null;
   }
   // 寸法補助線のモデル側の端(画面上)。中心線と交わるものは中心線まで、それ以外はモデルの外形で切った所
   const extEndCache = new Map();
-  function extDrawEnd(mvp, ck, e, moving) {
-    const dx = e.over.x - e.feature.x, dy = e.over.y - e.feature.y, L2 = dx * dx + dy * dy;
-    if (moving && extEndCache.has(ck)) { const c = extEndCache.get(ck); if (c.cl) { const q = project(mvp, c.cl); if (q) { if (c.legs) q.legs = c.legs; return q; } } return { x: e.feature.x + dx * c.t, y: e.feature.y + dy * c.t }; }
-    const cut = extTouchModel(mvp, e.feature, e.over, e.f3);
-    let fp = cut, cl = null, legs = null;
-    // モデルに入った所(cut)から先で、最初に交わる中心線
-    const ox = -dx, oy = -dy, oL = Math.hypot(ox, oy) || 1, tc = ((cut.x - e.over.x) * ox + (cut.y - e.over.y) * oy) / oL;
-    for (const cp of extCenterCrossings(e.f3, e.s3)) {
-      const q = project(mvp, cp.p); if (!q) continue;
-      const tq = ((q.x - e.over.x) * ox + (q.y - e.over.y) * oy) / oL;
-      // モデルに入る手前(寸法線の側)の交点は使わない(途中で横切るほかの配管)。ただしエルボの仮想交点はモデルの外にあるので使う
-      if (!cp.legs && tq < tc - 3) continue;
-      if (tq < 0) continue;
-      // モデルに入ってから中心線までが長すぎる(3次元で110mm超・画面で80px超)ものは使わない(手前のほかの部品に当たっているときなど)
-      const q2 = project(mvp, [cp.p[0] - (e.f3[0] - e.s3[0]) * 0.01, cp.p[1] - (e.f3[1] - e.s3[1]) * 0.01, cp.p[2] - (e.f3[2] - e.s3[2]) * 0.01]);
-      const pxPerMm = q2 ? Math.hypot(q.x - q2.x, q.y - q2.y) / (0.01 * Math.hypot(e.f3[0] - e.s3[0], e.f3[1] - e.s3[1], e.f3[2] - e.s3[2])) : 0;
-      if (tq > tc + 80 || (pxPerMm > 1e-6 && (tq - tc) / pxPerMm > 110)) break;
-      fp = q; cl = cp.p; legs = cp.legs || null; if (legs) fp.legs = legs;
-      break;
+  // v858: 「モデルを見る角度によって寸法補助線の長さが変わったり、部分的に表示・非表示になる」。
+  //  これまでは寸法補助線のモデル側の端を、画面に映ったモデルの外形(線が画面上でモデルに触れる所)や画面上の長さ(px)で
+  //  決めていたため、見る向きで端が変わり、回している間(止めたときの割合を使う)と止めたときでも長さが変わっていた。
+  //  端は3次元で一度だけ決めて、どの向きでも同じ点を使う:
+  //   1) 寸法線の側から寸法補助線をたどり、3次元でモデル(測っている部品。分からなければモデル全体)の面に触れる所を求める
+  //      (最寄りの面までの距離ずつ進める。画面の映り方には関係しない)
+  //   2) そこから先(モデルの中)で最初に交わる配管の中心線があれば、中心線まで(エルボの仮想交点を含む。v848と同じ)
+  //   3) 面に触れなければ、STEPに記録された寸法補助線の起点
+  //  寸法線の側の端(寸法線を約3px超えた所)はこれまでどおり。
+  const EXT_END_NEAR = 70;  // [mm] 面に触れた所から中心線までの最大(15A〜100Aの管の半径より大きい)
+  const EXT_TOUCH_TOL = 0.6; // [mm] 面に触れたとみなす距離
+  const _extEnd3Cache = new WeakMap();
+  function extTouch3D(s3, d, maxU, own) {
+    if (!modelAllTris || !leafOfTri) return -1;
+    const acc = own >= 0 ? (t) => { const l = leafOfTri[t]; return l >= 0 && sameLeafPart(l, own); } : () => true;
+    let u = 0;
+    for (let it = 0; it < 600 && u <= maxU; it++) {
+      const p = [s3[0] + d[0] * u, s3[1] + d[1] * u, s3[2] + d[2] * u];
+      const nt = nearestTriangleWhere(modelAllTris, p, 1e12, acc);
+      if (!nt) return -1;
+      const dist = Math.sqrt(nt.d2);
+      if (dist <= EXT_TOUCH_TOL) return u;
+      u += Math.max(dist * 0.9, EXT_TOUCH_TOL * 0.5);
     }
-    extEndCache.set(ck, { t: L2 > 1e-9 ? ((fp.x - e.feature.x) * dx + (fp.y - e.feature.y) * dy) / L2 : 0, cl, legs });
-    return fp;
+    return -1;
+  }
+  function extEnd3D(e) {
+    const f3 = e && e.f3, s3 = e && e.s3;
+    if (!f3) return null;
+    const segs = extClSegments();
+    const c0 = _extEnd3Cache.get(f3);
+    if (c0 && c0.s3 === s3 && c0.segs === segs && c0.tris === modelAllTris) return c0.v;
+    let v = { p: f3, legs: null };
+    try {
+      if (s3) {
+        const dv = [f3[0] - s3[0], f3[1] - s3[1], f3[2] - s3[2]], dl = Math.hypot(dv[0], dv[1], dv[2]);
+        if (dl > 1e-6) {
+          const d = [dv[0] / dl, dv[1] / dl, dv[2] / dl];
+          let own = leafOfPoint3(f3);
+          let uHit = extTouch3D(s3, d, dl + EXT_CL_MAX, own);
+          if (uHit < 0 && own >= 0) uHit = extTouch3D(s3, d, dl + EXT_CL_MAX, -1);
+          const base = uHit >= 0 ? uHit : dl;
+          let cl = null;
+          for (const cp of extCenterCrossings(f3, s3)) {
+            if (cp.legs) { if (Math.abs(cp.u - base) <= EXT_CL_MAX) { cl = cp; break; } continue; }
+            if (cp.u < base - 2) continue; // モデルに触れる手前で交わる中心線(途中のほかの配管)は使わない
+            if (cp.u - base <= EXT_END_NEAR) cl = cp;
+            break;
+          }
+          if (cl) v = { p: cl.p, legs: cl.legs || null };
+          else if (uHit >= 0) v = { p: [s3[0] + d[0] * uHit, s3[1] + d[1] * uHit, s3[2] + d[2] * uHit], legs: null };
+        }
+      }
+    } catch (err) { v = { p: f3, legs: null }; }
+    _extEnd3Cache.set(f3, { s3, segs, tris: modelAllTris, v });
+    return v;
+  }
+  function extDrawEnd(mvp, ck, e, moving) {
+    const v = extEnd3D(e);
+    const q = v ? project(mvp, v.p) : null;
+    if (!q) return { x: e.feature.x, y: e.feature.y };
+    if (v.legs) q.legs = v.legs;
+    return q;
   }
   // v820: 3次元の点(寸法補助線の起点)がある部品(末端のオカレンス番号)。分からなければ -2
   const _leafOfPtCache = new WeakMap();
@@ -43660,6 +43759,80 @@ pmi._lineFarPoint = null;
     await nextPaint();
     openStepFiles(list);
   })();
+  // v857: 公開版を見ている途中で新しい版に自動で切り替わったとき、見ていたモデルが消えて
+  //  開き直しになっていた。切り替える直前に、開いていたSTEPと見ていた向き・選択をブラウザ(IndexedDB)に
+  //  しまい、新しい版が開いたらそのまま自動で開いて同じ向きにする(ボタンや確認は出さない)。
+  //  しまったものは開き直したらすぐ消す。同じタブで切り替わったときだけ使う(新しく開いたときは従来どおり空の画面)。
+  const SESSION_DB = 'pmiViewerUpdateSession';
+  function sessionDb() {
+    return new Promise((res) => {
+      try {
+        if (!window.indexedDB) return res(null);
+        const rq = indexedDB.open(SESSION_DB, 1);
+        rq.onupgradeneeded = () => { try { rq.result.createObjectStore('s'); } catch (e) {} };
+        rq.onsuccess = () => res(rq.result);
+        rq.onerror = () => res(null);
+        rq.onblocked = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+  function sessionPut(db, val) {
+    return new Promise((res) => {
+      try {
+        const tx = db.transaction('s', 'readwrite');
+        tx.objectStore('s').put(val, 'last');
+        tx.oncomplete = () => res(true); tx.onerror = () => res(false); tx.onabort = () => res(false);
+      } catch (e) { res(false); }
+    });
+  }
+  window.__pmiSaveSessionForUpdate = async function () {
+    try {
+      const files = (loadedStepFiles && loadedStepFiles.length) ? loadedStepFiles.slice() : null;
+      if (!files) return false;
+      const db = await sessionDb(); if (!db) return false;
+      let view = null;
+      try { if (occNodes && occNodes.length) view = currentViewRecord(); } catch (e) { view = null; }
+      const rec = { t: Date.now(), view, showAll: !!showAllAtOnce, files: null };
+      // ファイルはそのまま(名前・大きさ・更新日時も同じまま)しまう。解析結果の保存と同じ鍵になるので、開き直しは速い
+      rec.files = files.filter((f) => f instanceof Blob);
+      let ok = rec.files.length === files.length && await sessionPut(db, rec);
+      if (!ok) {
+        // そのまましまえないもの(共有の一覧から取ったものなど)は、中身を読んでファイルにしてからしまう
+        const out = [];
+        for (const f of files) {
+          if (f instanceof File) { out.push(f); continue; }
+          const buf = await f.arrayBuffer();
+          out.push(new File([buf], f.name || 'model.stp', { lastModified: f.lastModified || Date.now() }));
+        }
+        rec.files = out;
+        ok = await sessionPut(db, rec);
+      }
+      try { db.close(); } catch (e) {}
+      return ok;
+    } catch (e) { console.warn('切り替え前の保存に失敗しました', e); return false; }
+  };
+  (async () => {
+    let flag = null;
+    try { flag = sessionStorage.getItem('pmiViewerRestoreAfterUpdate'); sessionStorage.removeItem('pmiViewerRestoreAfterUpdate'); } catch (e) {}
+    if (!flag) return;
+    const db = await sessionDb(); if (!db) return;
+    const rec = await new Promise((res) => { try { const rq = db.transaction('s', 'readonly').objectStore('s').get('last'); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => res(null); } catch (e) { res(null); } });
+    try { const tx = db.transaction('s', 'readwrite'); tx.objectStore('s').delete('last'); tx.oncomplete = () => { try { db.close(); } catch (e) {} }; } catch (e) {}
+    if (!rec || !Array.isArray(rec.files) || !rec.files.length || Date.now() - (rec.t || 0) > 10 * 60 * 1000) return;
+    try {
+      await openStepFiles(rec.files);
+      if (rec.view) {
+        try { goSavedView(rec.view); } catch (e) { /* 向きは初期のまま */ }
+        // 読み込み直後は部品表の欄などが出たときの「画面に合わせる」が後から入るので、落ち着くまで同じ向き・大きさに合わせ直す
+        // (利用者が回したり拡大したりしたら、それ以降は合わせ直さない)
+        const tR = performance.now();
+        for (const ms of [500, 1200, 2200, 3500, 5000]) setTimeout(() => {
+          try { if (Math.max(lastUserViewInputAt, lastUserViewReleaseAt) > tR || pmiPointerHeld) return; goSavedView(rec.view); } catch (e) {}
+        }, ms);
+      }
+      if (rec.showAll && !showAllAtOnce) setTimeout(() => { try { if (!showAllAtOnce) document.getElementById('showAllAtOnceBtn').click(); } catch (e) {} }, 300);
+    } catch (e) { console.warn('切り替え後の開き直しに失敗しました', e); }
+  })();
 })();
 </script>
 <script>
@@ -43744,9 +43917,15 @@ pmi._lineFarPoint = null;
         note.textContent = '新しい版(v' + next + ')に更新します…';
         note.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:100000;background:#1b7f6e;color:#fff;padding:8px 16px;border-radius:8px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3);';
         document.body.appendChild(note);
-        setTimeout(function () {
-          location.replace(location.pathname + '?v=' + next + location.hash);
-        }, 1500);
+        // v857: 開いていたモデルをしまってから切り替え、新しい版でそのまま開き直す
+        var go = function () { location.replace(location.pathname + '?v=' + next + location.hash); };
+        var saver = window.__pmiSaveSessionForUpdate;
+        var started = Date.now();
+        var timeout = new Promise(function (res) { setTimeout(function () { res(false); }, 20000); });
+        Promise.race([Promise.resolve(saver ? saver() : false), timeout]).catch(function () { return false; }).then(function (ok) {
+          if (ok) { try { sessionStorage.setItem('pmiViewerRestoreAfterUpdate', '1'); } catch (e) {} }
+          setTimeout(go, Math.max(0, 1500 - (Date.now() - started)));
+        });
       })
       .catch(function () {})
       .then(function () { busy = false; });
