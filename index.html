@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v860</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v861</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11454,7 +11454,15 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const el = markerEls.get(p.id); if (!el || el.style.display === 'none' || el.style.opacity === '0' || !el.offsetParent) return null;
     const tg = el.querySelector('.pmi-tag'); if (!tg) return null;
     const r = tg.getBoundingClientRect(); if (!(r.width > 0)) return null;
-    return (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 8 && cy <= r.bottom + 8) ? p : null;
+    if (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 8 && cy <= r.bottom + 8) return p;
+    // v861: 「寸法線が動かない」。数値だけでなく、選んだ寸法の寸法線(の近く)をつかんでも動かせるようにする
+    try {
+      const P = dimPtsSA(p), cr = cvRect(); if (!P || P.length !== 2 || !lastMVP || !dimExtDir3(p)) return null;
+      const a = project(lastMVP, P[0]), b = project(lastMVP, P[1]); if (!a || !b) return null;
+      const x = cx - cr.left, y = cy - cr.top, dx = b.x - a.x, dy = b.y - a.y, ll = dx * dx + dy * dy; if (ll < 1) return null;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / ll));
+      return Math.hypot(a.x + dx * t - x, a.y + dy * t - y) <= 10 ? p : null;
+    } catch (e) { return null; }
   }
   function dimDirectMove(p, dxPix, dyPix) {
     // v858: 寸法線と直角の向きの動きは、寸法線ごと平行に動かす(寸法補助線の向き)
@@ -11478,8 +11486,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
                 userDimShiftSave();
                 p._userShiftMoved = true;
               }
-              dxPix = al * wx; dyPix = al * wy;
-              if (Math.hypot(dxPix, dyPix) < 0.01) { try { rebuildPmiLineBuffer(p); } catch (err) {} markRenderActive(400); return; }
+              // v861: 「寸法線が動かない」。ななめに動かすと、寸法線に沿った分は数値だけが寸法線の上をすべり、寸法線は少ししか動かなかった。
+              //  寸法補助線のある寸法は、ドラッグした分を寸法線ごと(寸法線・数値・矢印・寸法補助線の長さ)の平行移動にあて、数値は寸法線の中央のまま
+              void al; try { rebuildPmiLineBuffer(p); } catch (err) {} lastDeclutterStateKey = null; showAllLockKey = null; markRenderActive(400); return;
             }
           }
         }
@@ -13384,6 +13393,25 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     dimFeetCache.set(pmi.id, res);
     return res;
   }
+  // v861: 「部品単体を選択したときは、その部品に入っているPMI以外は出さない(どこまで関係しているかが分からない)」。
+  //  部品を選んでいるときのSTEPの寸法は、寸法補助線の両方の起点が、その部品の上(ほかの部品より近く、3mm以内)にあるものだけにする
+  //  (ほかの部品をまたいで測っている寸法・起点が近くにあるだけの寸法は出さない)
+  const dimOnlyLeafCache = new Map();
+  function dimMeasuresOnlyLeaf(pmi, leaf) {
+    if (dimOnlyLeafCache._tris !== modelAllTris || dimOnlyLeafCache._list !== pmiList) { dimOnlyLeafCache.clear(); dimOnlyLeafCache._tris = modelAllTris; dimOnlyLeafCache._list = pmiList; } // 開き直したら作り直す
+    const key = pmi.id + '|' + leaf;
+    if (dimOnlyLeafCache.has(key)) return dimOnlyLeafCache.get(key);
+    let ok = false;
+    try {
+      const info = jisDimExtensionInfo3D(pmi);
+      if (info && info.exts && info.exts.length === 2) {
+        const cand = pmi._subOcc != null ? occLeafList.filter((l) => isOccWithin(l, pmi._subOcc)) : occLeafList;
+        ok = info.exts.every((e) => { const r = nearestLeafOcc(e.feature, cand, 3); return !!r && r.occ === leaf; });
+      }
+    } catch (e) { ok = false; }
+    dimOnlyLeafCache.set(key, ok);
+    return ok;
+  }
   function pmiRelatedToOcc(pmi, idx) {
     if (!occNodes[idx]) return false;
     for (const o of pmiRelatedLeafSet(pmi)) if (isOccWithin(o, idx)) return true;
@@ -13476,7 +13504,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (pmi._subOcc != null) {
       if (subDimSuperseded(pmi)) return false; // v816
       if (occSelected < 0 || !occNodes.length || occNodes[occSelected].parent < 0 || occView === 'all') return false; // v558
-      if (occIsLeafPart(occSelected) && pmi.category === 'dimension') { if (pmi._chainLeaves && pmi._chainLeaves.has(occSelected)) return true; const f = dimFeetLeaves(pmi); return f.length >= 2 && f.every((o) => isOccWithin(o, occSelected)); } // v711 // v739: 配管の長さの中に並ぶ寸法も出す
+      if (occIsLeafPart(occSelected) && pmi.category === 'dimension') return dimMeasuresOnlyLeaf(pmi, occSelected); // v861: その部品だけを測っている寸法だけ: 配管の長さの中に並ぶ寸法も出す
       if (pmiBelongsToOcc(pmi, occSelected)) return true;
       return occIsLeafPart(occSelected) && pmiRelatedToOcc(pmi, occSelected); // v660: 個別の配管に関連する指示
     }
@@ -13491,7 +13519,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // 親のPMIを隠す(範囲の外の部品なら、親のSTEPのPMIのうち、その部品に関連するものを表示する)
     const leafSel = occIsLeafPart(occSelected);
     if (subStepsLoaded() && !(leafSel && !occCoveredBySubStep(occSelected)) && !(leafSel && pmi.category === 'weld') && !parentDimKept(pmi, occSelected)) return false; // v816: 全体図に入っている寸法は出す
-    if (leafSel && pmi.category === 'dimension') { const f = dimFeetLeaves(pmi); return f.length >= 2 && f.every((o) => isOccWithin(o, occSelected)); } // v711: 部品を選んでいるときは、その部品自身を測っている寸法だけ
+    if (leafSel && pmi.category === 'dimension') return dimMeasuresOnlyLeaf(pmi, occSelected); // v861: 部品を選んでいるときは、その部品だけを測っている寸法だけ
     return pmiBelongsToOcc(pmi, occSelected) || (leafSel && pmiRelatedToOcc(pmi, occSelected));
   }
   // v422: フォルダ読み込みで、サブアセンブリのSTEPが1つ以上対応づいているか
@@ -13510,7 +13538,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       if (pmi._elbowX) { if (idx === pmi._elbowLeaf) { c.dimension++; c.total++; } continue; } // v749
       if (pmi._joinWeld) { if (joinWeldVisibleFor(pmi, idx)) { c.weld++; c.total++; } continue; } // v856
       if (pmi._cutLeaf != null) { if (pmi._cutLeaf === idx && (pmi._cutVariant === 'a' || pmi._cutVariant === 'r')) { c[pmi.category] = (c[pmi.category] || 0) + 1; c.total++; } continue; } // v702
-      if (leafSel && pmi.category === 'dimension') { const f = dimFeetLeaves(pmi); if (!(f.length >= 2 && f.every((o) => isOccWithin(o, idx))) && !(pmi._chainLeaves && pmi._chainLeaves.has(idx))) continue; } // v711 // v739
+      if (leafSel && pmi.category === 'dimension') { if (!dimMeasuresOnlyLeaf(pmi, idx)) continue; } // v861
       else if (!pmiBelongsToOcc(pmi, idx) && !(leafSel && pmiRelatedToOcc(pmi, idx))) continue;
       // v422: 親のSTEPのPMIは表示しないので、件数にも含めない
       if (pmi._subOcc == null && subStepsLoaded() && occPmiOnlySelected && !leafOutside && !(leafSel && pmi.category === 'weld') && !parentDimKept(pmi, idx)) continue; // v816
