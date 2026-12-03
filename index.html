@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v855</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v856</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -9422,6 +9422,15 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       }
     }
     COLOR_OCC_GHOST = oklchToRgb01(0.68, 0.16, bestH);
+    // v856: 選んだ部品が属するサブアセンブリ(周りを薄くしたときの身内)の色。ほかのサブアセンブリの色(上)とも、
+    //  部品・背景・PMIの色とも違う色を同じ方法で選ぶ
+    let bestH2 = (bestH + 150) % 360, bestD2 = -1;
+    for (let H = 0; H < 360; H += 2) {
+      let d = Infinity;
+      for (const [h, w] of hues.concat([[bestH, 0.6]])) { let dh = Math.abs(H - h) % 360; if (dh > 180) dh = 360 - dh; d = Math.min(d, dh / w); }
+      if (d > bestD2) { bestD2 = d; bestH2 = H; }
+    }
+    COLOR_OCC_GHOST_OWN = oklchToRgb01(0.80, 0.13, bestH2);
   }
   function hexToRgb01(hex) {
     const v = parseInt(hex.replace('#', ''), 16);
@@ -9587,6 +9596,23 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   // (pickOccGhostColor)。最初の値は紫(多くの配管の色・PMIの色と違う)。
   let COLOR_OCC_GHOST = hexToRgb01('#B46BE8');
   const OCC_GHOST_ALPHA = 0.15; // v621: 色が分かるよう、0.13からわずかに濃くした
+  // v856: 「部品を選んで周りを薄くしたとき、その部品が属するサブアセンブリと、ほかのサブアセンブリで薄さか色を変えてほしい」。
+  //  属するサブアセンブリ(身内)は別の色で、ほかより濃く描く
+  let COLOR_OCC_GHOST_OWN = hexToRgb01('#6FD3C0');
+  const OCC_GHOST_OWN_ALPHA = 0.34;
+  // 選んでいる部分が属するサブアセンブリ(選んだもの自身・最上位は除く)。サブアセンブリのSTEPが対応づいていれば
+  //  その範囲、無ければすぐ上のアセンブリ
+  function occOwnSubFor(idx) {
+    if (idx < 0 || !occNodes[idx] || occNodes[idx].parent < 0) return -1;
+    let best = -1;
+    try {
+      if (typeof subStepByOcc !== 'undefined' && subStepByOcc && subStepByOcc.size) {
+        for (let a = occNodes[idx].parent; a >= 0 && occNodes[a].parent >= 0; a = occNodes[a].parent) if (subStepByOcc.has(a)) { best = a; break; }
+      }
+    } catch (e) { best = -1; }
+    if (best < 0) { const p = occNodes[idx].parent; if (p >= 0 && occNodes[p].parent >= 0) best = p; }
+    return best;
+  }
 
   function makeLineBuffer(segPoints) {
     const arr = new Float32Array(segPoints.length * 3);
@@ -12206,6 +12232,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const MAX_TOUCH_MM = 80;   // これより離れた端点は、どの部品にも接していないとみなす
     const TOUCH_SLACK_MM = 3;  // 一番近い端点と同程度に近い端点は、すべて「接している」とみなす
     for (const pmi of pmiList) {
+      if (pmi._joinLeaves) { pmiOwners.set(pmi.id, pmi._joinLeaves.slice()); pmiOwnerHow.set(pmi.id, 'join'); continue; } // v856
       // v415: サブアセンブリのSTEPから来たPMIは、そのサブアセンブリの中の部品だけを
       // 相手に接触を調べる(見つからなければ、そのサブアセンブリ全体のものとする)
       if (pmi._subOcc != null) {
@@ -13219,6 +13246,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (set) return set;
     set = new Set();
     pmiRelLeaves.set(pmi.id, set);
+    if (pmi._joinLeaves) { for (const l of pmi._joinLeaves) set.add(l); return set; } // v856: つなぎ目の両側の部品
     const owners = pmiOwners.get(pmi.id);
     if (owners) for (const o of owners) if (occNodes[o] && occNodes[o].childCount === 0) set.add(o);
     const tris = modelAllTris;
@@ -13413,6 +13441,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // 親アセンブリ・サブアセンブリを選んでいるときは、そのSTEPに入っている寸法だけを表示する
     if (pmi._cutLeaf != null) return occSelected === pmi._cutLeaf && cutDimVariantShown(pmi);
     if (pmi._elbowX) return occSelected >= 0 && occSelected === pmi._elbowLeaf; // v749: エルボを選んだときだけ
+    if (pmi._joinWeld) return occView !== 'all' && joinWeldVisibleFor(pmi, occSelected); // v856: つなぎ目の両側のサブアセンブリ・部品を選んだとき
     // v415: サブアセンブリのSTEPから来たPMIは、そのサブアセンブリ(またはその中の
     // 部品・上位のアセンブリ)を選んだときだけ表示する。何も選んでいないとき・
     // 最上位を選んでいるときは、親のSTEPのPMIだけを表示する。
@@ -13451,6 +13480,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     for (const pmi of pmiList) {
       if (dimHasNoValue(pmi)) continue; // v746
       if (pmi._elbowX) { if (idx === pmi._elbowLeaf) { c.dimension++; c.total++; } continue; } // v749
+      if (pmi._joinWeld) { if (joinWeldVisibleFor(pmi, idx)) { c.weld++; c.total++; } continue; } // v856
       if (pmi._cutLeaf != null) { if (pmi._cutLeaf === idx && (pmi._cutVariant === 'a' || pmi._cutVariant === 'r')) { c[pmi.category] = (c[pmi.category] || 0) + 1; c.total++; } continue; } // v702
       if (leafSel && pmi.category === 'dimension') { const f = dimFeetLeaves(pmi); if (!(f.length >= 2 && f.every((o) => isOccWithin(o, idx))) && !(pmi._chainLeaves && pmi._chainLeaves.has(idx))) continue; } // v711 // v739
       else if (!pmiBelongsToOcc(pmi, idx) && !(leafSel && pmiRelatedToOcc(pmi, idx))) continue;
@@ -14274,7 +14304,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     //  余白(margin)を取り、枠の大きさを見た目の大きさにそろえる
     tag.dataset.sc = String(sc);
     noteScaleFit(tag);
-    try { if (!window.__noteRO) window.__noteRO = new ResizeObserver((ents) => { for (const e of ents) noteScaleFit(e.target); }); window.__noteRO.observe(tag); } catch (e) { /* ResizeObserver が無い環境では、表示したときに合わせる */ }
+    try { if (!window.__noteRO) window.__noteRO = new ResizeObserver((ents) => { for (const e of ents) { if (!e.target._sqFitDone) fitNoteSquare(e.target); noteScaleFit(e.target); } }); window.__noteRO.observe(tag); } catch (e) { /* ResizeObserver が無い環境では、表示したときに合わせる */ }
   }
   function noteScaleFit(tag) {
     const sc = parseFloat(tag.dataset.sc) || 1; const w = tag.offsetWidth, h = tag.offsetHeight;
@@ -37604,9 +37634,21 @@ pmi._lineFarPoint = null;
             gl.uniform1f(fuUseVColorLoc, 0.0);
             if (fuGhostLoc) gl.uniform1f(fuGhostLoc, 1.0); // v621
             gl.uniform3f(fuColorLoc, COLOR_OCC_GHOST[0], COLOR_OCC_GHOST[1], COLOR_OCC_GHOST[2]);
-            if (o.triStart > 0) gl.drawArrays(gl.TRIANGLES, 0, o.triStart * 3);
             const totalTris = activeFaceData.count / 3;
-            if (o.triEnd < totalTris) gl.drawArrays(gl.TRIANGLES, o.triEnd * 3, (totalTris - o.triEnd) * 3);
+            const ownI = occOwnSubFor(occSelected), own = ownI >= 0 ? occNodes[ownI] : null; // v856
+            if (own && own.triStart <= o.triStart && own.triEnd >= o.triEnd && (own.triEnd - own.triStart) > (o.triEnd - o.triStart)) {
+              // ほかのサブアセンブリ
+              if (own.triStart > 0) gl.drawArrays(gl.TRIANGLES, 0, own.triStart * 3);
+              if (own.triEnd < totalTris) gl.drawArrays(gl.TRIANGLES, own.triEnd * 3, (totalTris - own.triEnd) * 3);
+              // 選んだ部品が属するサブアセンブリ(別の色で、すこし濃く)
+              gl.uniform1f(fuAlphaLoc, OCC_GHOST_OWN_ALPHA);
+              gl.uniform3f(fuColorLoc, COLOR_OCC_GHOST_OWN[0], COLOR_OCC_GHOST_OWN[1], COLOR_OCC_GHOST_OWN[2]);
+              if (o.triStart > own.triStart) gl.drawArrays(gl.TRIANGLES, own.triStart * 3, (o.triStart - own.triStart) * 3);
+              if (own.triEnd > o.triEnd) gl.drawArrays(gl.TRIANGLES, o.triEnd * 3, (own.triEnd - o.triEnd) * 3);
+            } else {
+              if (o.triStart > 0) gl.drawArrays(gl.TRIANGLES, 0, o.triStart * 3);
+              if (o.triEnd < totalTris) gl.drawArrays(gl.TRIANGLES, o.triEnd * 3, (totalTris - o.triEnd) * 3);
+            }
             if (fuGhostLoc) gl.uniform1f(fuGhostLoc, 0.0); // v621
             gl.depthMask(true);
             gl.disable(gl.BLEND);
@@ -38661,7 +38703,21 @@ pmi._lineFarPoint = null;
       // 投影・PMI描画・直線の接続先更新は従来通り毎フレーム実行する。
       const useDeclutterCache = pmiCanonHold || isUserViewMoving(nowMs) || showAllLocked || (declutterStateKey === lastDeclutterStateKey && nowMs >= declutterSettleUntil);
       if (useDeclutterCache) {
+        const holdTipC = !showAllAtOnce && isUserViewMoving(nowMs); // v856
         for (const pmi of allScreenPmis) {
+          // v856: 「モデルを回転させるときに指示線が伸びてしまうことがある」。回している間、照合番号・溶接記号などを
+          //  「注記の基準点(_naturalScreen)からのずれ」で置いていたため、基準点と指している点(指示線の先)が離れている
+          //  注記では、回すにつれて指示線の長さと向きが変わっていた。回している間は、指している点から見た位置
+          //  (指示線の長さ・向き。回し始めたときのもの)のまま、モデルと一緒に動かす
+          if (holdTipC && (pmi.category === 'note' || pmi.category === 'weld') && !pmi.asRecorded && pmi._smPolar && pmi._smPolar.r != null && pmi._screen) {
+            const tipL = leaderModelPoint(pmi), st = pmi._smPolar;
+            let O = null; if (tipL && st.tip === tipL) { try { O = project(mvp, tipL); } catch (e) { O = null; } }
+            if (O) {
+              const cx = (pmi._tagW || 40) / 2;
+              pmi._screen.x = O.x + Math.cos(st.a) * st.r - cx; pmi._screen.y = O.y + Math.sin(st.a) * st.r;
+              continue;
+            }
+          }
           // 毎フレーム再投影したPMIの自然位置へ追従させる。
           // 静止時に決定した配置のオフセットのみ再利用し、画面座標そのものは固定しない。
           if (Number.isFinite(pmi._naturalScreenX) && Number.isFinite(pmi._naturalScreenY)) {
@@ -43050,6 +43106,254 @@ pmi._lineFarPoint = null;
     };
   }
 
+  // v856: 「サブアセンブリ同士のつなぎ目に溶接記号がない場面があるので付けてほしい」
+  //  「サブアセンブリ同士の境界にある部品を表示させたときにも溶接記号を表示させたい」。
+  //  サブアセンブリのSTEPには、相手のサブアセンブリとのつなぎ目の溶接記号が入っていない(相手の部品がそのSTEPに無いため)。
+  //  親(全体図)の形状から、別々のサブアセンブリに属する部品どうしが接している所(配管の端が相手の配管・継手に
+  //  触れている輪の稜線)を探し、外から見えるつなぎ目に、隣り合うサブアセンブリのSTEPの溶接記号と同じ記号を付ける
+  //  (記号・数字の形はSTEPに記録されたもの。管の太さが近い溶接記号を見本にする)。
+  //  表示するのは、つなぎ目の両側のどちらかのサブアセンブリ(またはその上のアセンブリ)を選んだとき、
+  //  つなぎ目の両側の部品のどちらかを選んだとき。サブアセンブリのSTEP(または全体図)に、そのつなぎ目の溶接記号が
+  //  すでにあるときは付けない。
+  function findSubJointsCore(T, S, SM, occs, unitOf) {
+    const TOL = 0.3;
+    const leaves = [];
+    for (let i = 0; i < occs.length; i++) {
+      const o = occs[i]; if (o.childCount !== 0 || !(o.triEnd > o.triStart)) continue;
+      const u = unitOf(i); if (u < 0) continue;
+      const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (let k = o.triStart * 9; k < o.triEnd * 9; k += 3) for (let a = 0; a < 3; a++) { const v = T[k + a]; if (v < b[a]) b[a] = v; if (v > b[a + 3]) b[a + 3] = v; }
+      leaves.push({ i, u, b });
+    }
+    const ptTri = (px, py, pz, t) => { // 点と三角形の距離
+      const ax = T[t], ay = T[t + 1], az = T[t + 2], bx = T[t + 3], by = T[t + 4], bz = T[t + 5], cx = T[t + 6], cy = T[t + 7], cz = T[t + 8];
+      const abx = bx - ax, aby = by - ay, abz = bz - az, acx = cx - ax, acy = cy - ay, acz = cz - az, apx = px - ax, apy = py - ay, apz = pz - az;
+      const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+      if (d1 <= 0 && d2 <= 0) return Math.hypot(apx, apy, apz);
+      const bpx = px - bx, bpy = py - by, bpz = pz - bz, d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+      if (d3 >= 0 && d4 <= d3) return Math.hypot(bpx, bpy, bpz);
+      const vc = d1 * d4 - d3 * d2;
+      if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return Math.hypot(apx - abx * v, apy - aby * v, apz - abz * v); }
+      const cpx = px - cx, cpy = py - cy, cpz = pz - cz, d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+      if (d6 >= 0 && d5 <= d6) return Math.hypot(cpx, cpy, cpz);
+      const vb = d5 * d2 - d1 * d6;
+      if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return Math.hypot(apx - acx * w, apy - acy * w, apz - acz * w); }
+      const va = d3 * d6 - d5 * d4;
+      if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return Math.hypot(px - (bx + (cx - bx) * w), py - (by + (cy - by) * w), pz - (bz + (cz - bz) * w)); }
+      const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+      return Math.hypot(apx - abx * v - acx * w, apy - aby * v - acy * w, apz - abz * v - acz * w);
+    };
+    const inBox = (b, x, y, z, m) => x >= b[0] - m && x <= b[3] + m && y >= b[1] - m && y <= b[4] + m && z >= b[2] - m && z <= b[5] + m;
+    const trisNear = (o, b, m) => {
+      const r = [];
+      for (let k = o.triStart * 9; k < o.triEnd * 9; k += 9) {
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let v = 0; v < 9; v += 3) { const x = T[k + v], y = T[k + v + 1], z = T[k + v + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+        if (x1 < b[0] - m || x0 > b[3] + m || y1 < b[1] - m || y0 > b[4] + m || z1 < b[2] - m || z0 > b[5] + m) continue;
+        r.push(k);
+      }
+      return r;
+    };
+    const onSurf = (x, y, z, tl) => { for (const k of tl) if (ptTri(x, y, z, k) <= TOL) return true; return false; };
+    // 点が部品の中か(光線と面の交わりの数の偶奇。3方向の多数決)
+    const insideOf = (x, y, z, tl) => {
+      let votes = 0;
+      for (const [dx, dy, dz] of [[0.5773, 0.5774, 0.5774], [-0.6, 0.48, 0.64], [0.31, -0.81, 0.5]]) {
+        let n = 0;
+        for (const k of tl) {
+          const ax = T[k], ay = T[k + 1], az = T[k + 2];
+          const e1x = T[k + 3] - ax, e1y = T[k + 4] - ay, e1z = T[k + 5] - az, e2x = T[k + 6] - ax, e2y = T[k + 7] - ay, e2z = T[k + 8] - az;
+          const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+          const det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-12) continue;
+          const inv = 1 / det, tx = x - ax, ty = y - ay, tz = z - az;
+          const u = (tx * px + ty * py + tz * pz) * inv; if (u < 0 || u > 1) continue;
+          const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+          const v = (dx * qx + dy * qy + dz * qz) * inv; if (v < 0 || u + v > 1) continue;
+          if ((e2x * qx + e2y * qy + e2z * qz) * inv > 1e-9) n++;
+        }
+        if (n & 1) votes++;
+      }
+      return votes >= 2;
+    };
+    const out = [];
+    for (let x = 0; x < leaves.length; x++) for (let y = x + 1; y < leaves.length; y++) {
+      const A = leaves[x], B = leaves[y]; if (A.u === B.u) continue;
+      let g = 0; for (let a = 0; a < 3; a++) g = Math.max(g, A.b[a] - B.b[a + 3], B.b[a] - A.b[a + 3]);
+      if (g > TOL) continue;
+      const oA = occs[A.i], oB = occs[B.i];
+      const tA = trisNear(oA, B.b, 2), tB = trisNear(oB, A.b, 2);
+      if (!tA.length || !tB.length) continue;
+      // 相手の部品の表面の上にある角の稜線(つなぎ目の線の候補)
+      const segs = [];
+      for (const [o, tl, ob] of [[oA, tB, B.b], [oB, tA, A.b]]) {
+        if (o.segEnd == null) continue;
+        for (let s = o.segStart; s < o.segEnd; s++) {
+          if (SM && SM[s]) continue;
+          const k = s * 6;
+          if (!inBox(ob, S[k], S[k + 1], S[k + 2], TOL) || !inBox(ob, S[k + 3], S[k + 4], S[k + 5], TOL)) continue;
+          if (onSurf(S[k], S[k + 1], S[k + 2], tl) && onSurf(S[k + 3], S[k + 4], S[k + 5], tl) && onSurf((S[k] + S[k + 3]) / 2, (S[k + 1] + S[k + 4]) / 2, (S[k + 2] + S[k + 5]) / 2, tl)) segs.push(s);
+        }
+      }
+      if (segs.length < 3) continue;
+      // つながっている線ごとにまとめる(輪)
+      const qq = (v) => Math.round(v * 100);
+      const key = (k) => qq(S[k]) + ',' + qq(S[k + 1]) + ',' + qq(S[k + 2]);
+      const par = new Map(); const find = (a) => { while (par.get(a) !== a) { par.set(a, par.get(par.get(a))); a = par.get(a); } return a; };
+      const ptOwner = new Map();
+      for (const s of segs) {
+        par.set(s, s);
+        for (const k of [s * 6, s * 6 + 3]) { const kk = key(k); if (ptOwner.has(kk)) { const r1 = find(s), r2 = find(ptOwner.get(kk)); if (r1 !== r2) par.set(r1, r2); } else ptOwner.set(kk, s); }
+      }
+      const groups = new Map(); for (const s of segs) { const r = find(s); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); }
+      const loops = [];
+      for (const gs of groups.values()) {
+        if (gs.length < 3) continue;
+        let cx = 0, cy = 0, cz = 0, n = 0;
+        for (const s of gs) { const k = s * 6; cx += S[k] + S[k + 3]; cy += S[k + 1] + S[k + 4]; cz += S[k + 2] + S[k + 5]; n += 2; }
+        cx /= n; cy /= n; cz /= n;
+        let nx = 0, ny = 0, nz = 0, rad = 0;
+        for (const s of gs) {
+          const k = s * 6; const ax = S[k] - cx, ay = S[k + 1] - cy, az = S[k + 2] - cz, bx = S[k + 3] - cx, by = S[k + 4] - cy, bz = S[k + 5] - cz;
+          nx += ay * bz - az * by; ny += az * bx - ax * bz; nz += ax * by - ay * bx; rad = Math.max(rad, Math.hypot(ax, ay, az));
+        }
+        const nl = Math.hypot(nx, ny, nz); if (nl > 1e-9) { nx /= nl; ny /= nl; nz /= nl; } else { nx = 0; ny = 0; nz = 1; }
+        // 外から見えるか: 輪の点のすこし外側(半径方向に0.6mm・輪の面の両側に0.6mm)が、どちらの部品の中でもないか
+        let expo = 0, tests = 0;
+        const step = Math.max(1, Math.floor(gs.length / 6));
+        for (let m = 0; m < gs.length; m += step) {
+          const k = gs[m] * 6; const px = S[k], py = S[k + 1], pz = S[k + 2];
+          let rx = px - cx, ry = py - cy, rz = pz - cz; const dn = rx * nx + ry * ny + rz * nz; rx -= dn * nx; ry -= dn * ny; rz -= dn * nz;
+          const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+          for (const sg of [-1, 1]) {
+            tests++;
+            const tx = px + rx * 0.6 + nx * 0.6 * sg, ty = py + ry * 0.6 + ny * 0.6 * sg, tz = pz + rz * 0.6 + nz * 0.6 * sg;
+            if (!insideOf(tx, ty, tz, tA) && !insideOf(tx, ty, tz, tB)) expo++;
+          }
+        }
+        loops.push({ gs, c: [cx, cy, cz], n: [nx, ny, nz], rad, expo: tests ? expo / tests : 0 });
+      }
+      if (!loops.length) continue;
+      loops.sort((p, r) => (r.expo - p.expo) || (r.rad - p.rad));
+      const L = loops[0];
+      if (L.expo <= 0) continue; // 外から見えないつなぎ目は除く
+      const pts = [];
+      for (const s of L.gs) pts.push([S[s * 6], S[s * 6 + 1], S[s * 6 + 2]], [S[s * 6 + 3], S[s * 6 + 4], S[s * 6 + 5]]);
+      out.push({ a: A.i, b: B.i, ua: A.u, ub: B.u, center: L.c, normal: L.n, radius: L.rad, pts });
+    }
+    return out;
+  }
+  let subJointCache = null; // { model, unitsKey, joints }
+  function subJointUnitOf(leaf) {
+    let best = -1, bestDepth = -1;
+    for (const o of subStepByOcc.keys()) {
+      if (!isOccWithin(leaf, o)) continue;
+      const d = occNodes[o] ? (occNodes[o].depth || 0) : 0;
+      if (d > bestDepth) { bestDepth = d; best = o; }
+    }
+    return best;
+  }
+  function subJoints() {
+    const res = folderParentResult;
+    if (!res || !res.model || !res.model.flatTriangles || !res.model.flatSegments || !subStepByOcc || !subStepByOcc.size) return [];
+    const unitsKey = [...subStepByOcc.keys()].sort((a, b) => a - b).join(',');
+    if (subJointCache && subJointCache.model === res.model && subJointCache.unitsKey === unitsKey) return subJointCache.joints;
+    let joints = [];
+    try {
+      const M = res.model;
+      const SM = (M.segSmooth && M.segSmooth.length * 6 === M.flatSegments.length) ? M.segSmooth : null;
+      joints = findSubJointsCore(M.flatTriangles, M.flatSegments, SM, M.occurrences || occNodes, subJointUnitOf);
+    } catch (e) { console.warn('サブアセンブリのつなぎ目を調べられませんでした', e); joints = []; }
+    subJointCache = { model: res.model, unitsKey, joints };
+    return joints;
+  }
+  // 溶接記号の矢の先(指示線のうち、モデルにいちばん近い端)
+  function weldTipOf(p) {
+    if (p._jwTip !== undefined) return p._jwTip;
+    let best = null, bd = Infinity;
+    for (const ln of (p._nativeLines || p.lines || [])) {
+      if (!ln || ln.length < 2) continue;
+      for (const q of [ln[0], ln[ln.length - 1]]) {
+        const r = nearestLeafOcc(q, occLeafList, 80);
+        if (r && r.dist < bd) { bd = r.dist; best = { q: q.slice(), leaf: r.occ }; }
+      }
+    }
+    p._jwTip = best;
+    return best;
+  }
+  function makeSubJointWelds() {
+    const joints = subJoints();
+    if (!joints.length) return [];
+    const pool = folderBasePmi.concat(folderSubPmi).filter((p) => p && p.category === 'weld' && !p._joinWeld && p.weldSym && (p.lines || []).length);
+    if (!pool.length) return [];
+    const out = [];
+    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const minExt = (leaf) => { const b = occBoxes[leaf]; return b ? Math.min(b[3] - b[0], b[4] - b[1], b[5] - b[2]) : Infinity; };
+    for (const J of joints) {
+      // すでにそのつなぎ目に溶接記号がある(サブアセンブリのSTEP・全体図に入っている)ときは付けない
+      let dup = false;
+      for (const p of pool) {
+        const t = weldTipOf(p); if (!t) continue;
+        const d = Math.hypot(t.q[0] - J.center[0], t.q[1] - J.center[1], t.q[2] - J.center[2]);
+        if (d <= J.radius + 4 && Math.abs(dot3(sub3(t.q, J.center), J.normal)) <= 6) { dup = true; break; }
+      }
+      if (dup) continue;
+      // 見本: つなぎ目の両側のサブアセンブリの溶接記号(無ければ読み込み済みのすべて)から、管の太さが近いもの
+      let cand = pool.filter((p) => p._subOcc != null && (isOccWithin(J.a, p._subOcc) || isOccWithin(J.b, p._subOcc)));
+      if (!cand.length) cand = pool;
+      let tpl = null, tplScore = Infinity;
+      const D = J.radius * 2;
+      for (const p of cand) {
+        const t = weldTipOf(p); if (!t) continue;
+        const e = minExt(t.leaf);
+        const sc = Math.abs(e - D) / Math.max(1, D);
+        if (sc < tplScore - 1e-6) { tplScore = sc; tpl = p; }
+      }
+      if (!tpl) continue;
+      const tip = weldTipOf(tpl).q;
+      // つなぎ目の輪の上で、見本の記号の向き(矢の先→記号)にいちばん出ている点を矢の先にする
+      let dv = sub3(tpl.anchor || tip, tip);
+      const dn = dot3(dv, J.normal); dv = [dv[0] - J.normal[0] * dn, dv[1] - J.normal[1] * dn, dv[2] - J.normal[2] * dn];
+      let P = J.pts[0], bs = -Infinity;
+      for (const q of J.pts) { const s = dot3(sub3(q, J.center), dv); if (s > bs) { bs = s; P = q; } }
+      const d = sub3(P, tip);
+      const mv = (v) => [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
+      const q = {};
+      for (const k of Object.keys(tpl)) if (k[0] !== '_' || k === '_semanticDef' || k === '_semanticInfo') q[k] = tpl[k];
+      const lines0 = tpl._nativeLines || tpl.lines, tris0 = tpl._nativeTris || tpl.tris;
+      q.lines = (lines0 || []).map((ln) => ln.map(mv));
+      if (Array.isArray(tris0)) q.tris = tris0.map((tr) => tr.map(mv));
+      if (Array.isArray(tpl.trisFull)) q.trisFull = tpl.trisFull.map((tr) => tr.map(mv));
+      if (tpl.anchor) q.anchor = mv(tpl.anchor);
+      if (Array.isArray(tpl.texts)) q.texts = tpl.texts.map((t) => Object.assign({}, t, { pos: t.pos ? mv(t.pos) : t.pos }));
+      if (Array.isArray(tpl.noteOutlinePoints)) q.noteOutlinePoints = tpl.noteOutlinePoints.map(mv);
+      if (tpl.annotationPlane) q.annotationPlane = Object.assign({}, tpl.annotationPlane);
+      q.id = 'join:' + J.a + ':' + J.b;
+      q.name = '溶接記号(サブアセンブリのつなぎ目) ' + occDisplayName(occNodes[J.a]) + ' / ' + occDisplayName(occNodes[J.b]);
+      q._joinWeld = true;
+      q._joinLeaves = [J.a, J.b];
+      q._joinUnits = [J.ua, J.ub];
+      q._subFile = tpl._subFile;
+      q._joinTpl = tpl.id;
+      out.push(q);
+    }
+    return out;
+  }
+  // サブアセンブリのSTEPを読み込んだあとに、つなぎ目の溶接記号を作り直す(増えたり減ったりしたら true)
+  function refreshSubJointWelds() {
+    const before = folderSubPmi.filter((p) => p._joinWeld).map((p) => p.id + '@' + p._joinTpl).sort().join('|');
+    let made = [];
+    try { made = makeSubJointWelds(); } catch (e) { console.warn('つなぎ目の溶接記号を作れませんでした', e); made = []; }
+    const after = made.map((p) => p.id + '@' + p._joinTpl).sort().join('|');
+    if (before === after) return false;
+    folderSubPmi = folderSubPmi.filter((p) => !p._joinWeld).concat(made);
+    return true;
+  }
+  // つなぎ目の溶接記号を表示するか: つなぎ目の両側のどちらかの部品を含むもの(サブアセンブリ・部品)を選んでいるとき
+  function joinWeldVisibleFor(pmi, idx) {
+    if (idx < 0 || !occNodes[idx] || occNodes[idx].parent < 0) return false;
+    return pmi._joinLeaves.some((l) => isOccWithin(l, idx));
+  }
   async function loadSubPmiFor(idx) {
     if (!folderLoadInfo || !folderParentResult) return;
     const info = folderLoadInfo;
@@ -43132,6 +43436,7 @@ pmi._lineFarPoint = null;
       }
       if (!changed) break;
     }
+    if (refreshSubJointWelds()) added++; // v856: サブアセンブリ同士のつなぎ目の溶接記号
     if (added) {
       info.subCount += added;
       const res = folderParentResult;
