@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v859</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v860</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36010,10 +36010,27 @@ pmi._lineFarPoint = null;
     if (_cvCacheOn && dimArrMemo && dimArrMemo.tok === renderSeqTok && dimArrMemo.T === T && dimArrMemo.list === pmiList && dimArrMemo.len === pmiList.length && dimArrMemo.key === dimArrKey) return;
     try { return dimArrangeEnsure0(T); } finally { dimArrMemo = _cvCacheOn ? { tok: renderSeqTok, T, list: pmiList, len: pmiList.length, key: dimArrKey } : null; }
   }
+  // v860: 「モデルに重ならない位置で、遠すぎず近すぎない距離に」。寸法の数値は画面の上でいつも同じ大きさ(約17px)なので、
+  //  モデルから一番内側の段までと段の間隔は、画面の上で「数値の高さ+すき間」になるように、いまの拡大率から mm に直して決める。
+  //  拡大率は約1.25倍ごとの段階に丸め、回している間・拡大している間は決め直さない(回しても寸法の位置は変わらない)。
+  let dimArrZq = null, dimArrPxMm = null;
+  function dimArrZoomQ() {
+    try {
+      if (dimArrZq != null && isUserViewMoving(performance.now())) return dimArrZq;
+      const mvp = lastMVP; if (!mvp) return dimArrZq;
+      const c = [boundsCenter.x, boundsCenter.y, boundsCenter.z], k = Math.max(1, boundsRadius * 0.1);
+      const p0 = project(mvp, c); if (!p0) return dimArrZq;
+      let m = 0; for (const ax of [[k, 0, 0], [0, k, 0], [0, 0, k]]) { const q = project(mvp, [c[0] + ax[0], c[1] + ax[1], c[2] + ax[2]]); if (q) m = Math.max(m, Math.hypot(q.x - p0.x, q.y - p0.y) / k); }
+      if (!(m > 1e-6)) return dimArrZq;
+      const zq = Math.round(Math.log(m) / Math.log(1.25));
+      if (zq !== dimArrZq) { dimArrZq = zq; dimArrPxMm = Math.pow(1.25, zq); }
+      return dimArrZq;
+    } catch (e) { return dimArrZq; }
+  }
   function dimArrangeEnsure0(T) {
     const dims = pmiList.filter((p) => p && p.category === 'dimension' && !p._counterboreHidden && p._dimArrowLinePoints && p._dimArrowLinePoints.length === 2);
     const vis = dims.filter((p) => { try { return isCategoryVisible(p); } catch (e) { return true; } });
-    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',');
+    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',') + '|' + dimArrZoomQ() + '|' + dimensionTagScale().toFixed(3);
     if (key === dimArrKey) return;
     dimArrKey = key;
     for (const p of dims) { p._arrShift = null; p._penBad = false; }
@@ -36083,7 +36100,7 @@ pmi._lineFarPoint = null;
     const triRangeOf = (top) => { if (top >= 0 && occNodes[top] && occNodes[top].triEnd > occNodes[top].triStart) return [occNodes[top].triStart, occNodes[top].triEnd]; return [0, Math.floor(T.length / 9)]; };
     const extent = (g, a0, a1) => {
       const [t0, t1] = triRangeOf(g.top), nT = t1 - t0, st = Math.max(1, Math.floor(nT / 40000));
-      const band = diag * 0.1, m = diag * 0.005, su = g.u, se = g.e, sw = g.w;
+      const band = Math.min(diag * 0.1, Math.max(30, diagOf(g.top) * 0.15)), m = diag * 0.005, su = g.u, se = g.e, sw = g.w; // v860: 寸法の面の近く(そのモデルの大きさの15%)
       let E = -Infinity;
       for (let t = t0; t < t1; t += st) for (let k = 0; k < 3; k++) {
         const i = t * 9 + k * 3, v = [T[i], T[i + 1], T[i + 2]], a = dot(v, su);
@@ -36132,7 +36149,7 @@ pmi._lineFarPoint = null;
           // 面の違いが小さい寸法(寸法の範囲の大きさの5%・15mm以内)だけそろえる(大きく違う面の寸法を動かすと寸法補助線が大きく斜めになるため、そのまま)
           let fx = [Infinity, Infinity, Infinity], fn = [-Infinity, -Infinity, -Infinity];
           for (const r of items) for (const q of r.F) for (let k = 0; k < 3; k++) { if (q[k] < fx[k]) fx[k] = q[k]; if (q[k] > fn[k]) fn[k] = q[k]; }
-          const tolW = Math.max(15, 0.05 * Math.hypot(fn[0] - fx[0], fn[1] - fx[1], fn[2] - fx[2]));
+          const tolW = Math.max(20, 0.08 * Math.hypot(fn[0] - fx[0], fn[1] - fx[1], fn[2] - fx[2]));
           items.forEach((r, k) => { const d = W - pw[k]; if (Math.abs(d) <= tolW) { r.wsv = Math.abs(d) > 1e-3 ? [wRef[0] * d, wRef[1] * d, wRef[2] * d] : null; r.gi = 0; } else { r.wsv = null; r.gi += 1; } });
         } }
       // 寸法線の向きをそろえて範囲を比べる(向きが逆に記録された寸法もあるため)
@@ -36151,7 +36168,12 @@ pmi._lineFarPoint = null;
       { const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
         for (const r of items) for (const q of [...r.F, r.A, r.B]) for (let k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
         const dd = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]); if (isFinite(dd)) dS = Math.max(300, Math.min(dS, dd * 1.5)); }
-      const first0 = Math.max(20, Math.min(100, dS * 0.03)), step = Math.max(25, Math.min(100, dS * 0.04)); // v859: モデルから離す量・段の間隔(そのモデルの大きさから)
+      let first0 = Math.max(20, Math.min(100, dS * 0.03)), step = Math.max(25, Math.min(100, dS * 0.04)); // v859: モデルから離す量・段の間隔(そのモデルの大きさから)
+      if (dimArrPxMm > 1e-6) { // v860: 画面の上で、数値の高さ(約17px)+すき間 → mm
+        const hPx = 17 * dimensionTagScale();
+        first0 = Math.max(3, (hPx + 18) / dimArrPxMm); // モデルの外形から一番内側の寸法線まで: 数値の高さ+上下のすき間
+        step = Math.max(3, (hPx + 14) / dimArrPxMm);   // 段の間隔: 数値の高さ+すき間
+      }
       const tiers = [], gapU = dS * 0.002, nearU = dS * 0.06;
       const order = items.map((r, k) => k).sort((x, y) => (sp[x][1] - sp[x][0]) - (sp[y][1] - sp[y][0]) || sp[x][0] - sp[y][0]);
       for (const k of order) {
@@ -36542,6 +36564,9 @@ pmi._lineFarPoint = null;
       const el=Math.hypot(s.x-f.x,s.y-f.y);
       // 寸法補助線が画面上でほぼ点に潰れて見えない向き → 寸法全体を消す
       if(!saAll && el<(shownPrev?2:5)) return null;
+      // v860: 寸法線とモデルの間(寸法補助線の見えている長さ)が、画面の上で数値の高さより短くなる向き(寸法補助線の向きに近い方向から
+      //  見ている)では、寸法線・数値がモデルに重なって見えるので、その向きでは寸法全体を出さない(一斉表示・部品の選択中は除く)
+      if(!saAll){ try{ const v3=extEnd3D({f3:e.feature,s3:e.side}); const q=v3&&project(mvp,v3.p); if(q){ const elE=Math.hypot(s.x-q.x,s.y-q.y), hPx=17*dimensionTagScale(); if(elE<(shownPrev?0.55:0.75)*hPx) return null; } }catch(_e){} }
       // JIS 11.2 b: 寸法線を僅かに超える側へ約3px延長。
       const over= el>1e-6 ? {x:s.x+(s.x-f.x)/el*3,y:s.y+(s.y-f.y)/el*3} : {x:s.x,y:s.y};
       exts.push({feature:f,over,f3:e.feature,s3:e.side});
@@ -38128,6 +38153,33 @@ pmi._lineFarPoint = null;
               pmi._dimOverPrev = overModel;
             }
           } else pmi._dimOverPrev = false;
+          // v860: 「寸法値などの文字がモデルに重なって表示されるのは不可」。寸法の数値(画面上の枠)がモデルの上に乗る向きでは、
+          //  その向きだけ寸法をまとめて出さない(寸法線がモデルの上を通るときと同じ考え方)。部品・サブアセンブリを選んでいるときは、
+          //  選んだ部分(はっきり表示している部分)の上に乗るときだけ。一斉表示は全部出すので対象外。
+          //  数値の枠は、向きが変わってから測り直した後のものだけを使い、同じ向きの間は結果を変えない(出たり消えたりしない)
+          if (!overModel && !showAllAtOnce && jisG && !jisG.skip && pmi._cutLeaf == null) {
+            try {
+              const vkT = [sceneRotation.x, sceneRotation.y, sceneRotation.z, sceneRotation.w, sceneScale, occSelected, cvRect().width, cvRect().height].map((v) => (+v).toPrecision(6)).join(',');
+              if (window.__dimTxtVk !== vkT) { window.__dimTxtVk = vkT; window.__dimTxtVkF = pmiSmoothFrame; }
+              if (pmi._dimTxtKey === vkT) overModel = !!pmi._dimTxtOver;
+              else if (pmi._dimTxtKey && isUserViewMoving(performance.now())) overModel = !!pmi._dimTxtOver; // 回している間は変えない
+              else if (pmi._dimFinalRect && pmi._dimFinalRectF > window.__dimTxtVkF) {
+                const cov = getScreenCover(mvp, true), cr = cvRect(), R = pmi._dimFinalRect;
+                if (cov) {
+                  const x0 = R.left - cr.left, y0 = R.top - cr.top, w = R.right - R.left, h = R.bottom - R.top;
+                  let n = 0, on = 0;
+                  for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) {
+                    const x = x0 + w * (i + 0.5) / 5, y = y0 + h * (j + 0.5) / 3; n++;
+                    if (!cov.atFine(x, y)) continue;
+                    if (occSelected >= 0 && cov.leafAt) { const lf = cov.leafAt(x, y); if (!(lf >= 0 && isOccWithin(lf, occSelected))) continue; }
+                    on++;
+                  }
+                  const fr = on / n, prev = !!pmi._dimTxtOver;
+                  pmi._dimTxtOver = prev ? fr > 0.08 : fr > 0.2; pmi._dimTxtKey = vkT; overModel = pmi._dimTxtOver;
+                }
+              } else overModel = !!pmi._dimTxtOver && pmi._dimTxtKey != null && isUserViewMoving(performance.now());
+            } catch (e) { /* そのまま */ }
+          }
           dimPenShift(pmi); // v821: 3次元でほかの部品を貫通するかを先に調べる
           if (pmi._markerOccluded || diamHide || allSegHidden || pmi._dimThinHidden || !jisG || overModel || pmi._penBad || (pmi._dimHoldHide && !pmi._ghost)) {
             if (jisG && !pmi._dimHoldHide && (pmi._ghost || canGhostPmi(pmi))) {
