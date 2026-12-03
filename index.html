@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v852</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v853</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -9034,6 +9034,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   const CAMERA_DIST = 800;
   const VFOV = 40 * DEG;
   const NEAR = 5, FAR = 20000;
+  const DIM_LEADER_RAISE = false; // v853: 寸法値を寸法線から持ち上げて引出線でつなぐ置き方(v850)は使わない
   const DIM_NEVER_SHIFT = true; // v803: 寸法値は一切左右(寸法線に沿って)に動かさない
   const DIM_FIXED_POS = true; // v745: 寸法値はSTEPに記録された位置に固定する(回しても位置は変えず、文字の向きだけ変える)
   // v738: 「モデルそのものはずっと表示」。拡大したときや、長い配管がこちらを向いたときに、モデルの手前側(または奥側)が
@@ -40270,7 +40271,9 @@ pmi._lineFarPoint = null;
                 // v850: 「寸法線の位置がバラバラ」。直列寸法を一直線にそろえたまま、狭い寸法の数値がとなりの寸法の数値と重なるときは、
                 //  寸法線から離れる向き(寸法線に直角)にだけ数値を1段ずつ上げ、寸法線の中央から数値まで引出線を引く
                 //  (JIS B 0001 11.4: 狭い所の寸法は引出線を用いて記入してよい。寸法線に沿って左右には動かさない)
-                if (DIM_NEVER_SHIFT && rawLineLen > 1e-6 && pmi._arrSide != null) {
+                // v853: 「寸法線に指示線のようなものを伸ばして寸法値を載せるやり方は3D上だと見づらい」。数値を寸法線から持ち上げて引出線でつなぐ置き方(v850)はやめ、
+                //  数値はいつも寸法線の中央・寸法線のすぐ上に置く
+                if (DIM_LEADER_RAISE && DIM_NEVER_SHIFT && rawLineLen > 1e-6 && pmi._arrSide != null) {
                   const hw1 = Math.abs(dimTextMat.a) * W / 2 + Math.abs(dimTextMat.c) * H / 2, hh1 = Math.abs(dimTextMat.b) * W / 2 + Math.abs(dimTextMat.d) * H / 2;
                   // 同じ並び・同じ段・同じ面の寸法(一直線に並んだ直列寸法)の数値とだけ比べる(段の違う寸法との重なりは段ごとずらしてよける)
                   const sameRow = (q) => q && q._arrSide === pmi._arrSide && q._arrTier === pmi._arrTier && q._arrPlane === pmi._arrPlane;
