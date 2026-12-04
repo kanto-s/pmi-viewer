@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v861</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v863</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36058,7 +36058,7 @@ pmi._lineFarPoint = null;
   function dimArrangeEnsure0(T) {
     const dims = pmiList.filter((p) => p && p.category === 'dimension' && !p._counterboreHidden && p._dimArrowLinePoints && p._dimArrowLinePoints.length === 2);
     const vis = dims.filter((p) => { try { return isCategoryVisible(p); } catch (e) { return true; } });
-    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',') + '|' + dimArrZoomQ() + '|' + dimensionTagScale().toFixed(3);
+    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',') + '|' + dimensionTagScale().toFixed(3); // v862: 拡大率では並べ直さない
     if (key === dimArrKey) return;
     dimArrKey = key;
     for (const p of dims) { p._arrShift = null; p._penBad = false; }
@@ -36197,10 +36197,11 @@ pmi._lineFarPoint = null;
         for (const r of items) for (const q of [...r.F, r.A, r.B]) for (let k = 0; k < 3; k++) { if (q[k] < mn[k]) mn[k] = q[k]; if (q[k] > mx[k]) mx[k] = q[k]; }
         const dd = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]); if (isFinite(dd)) dS = Math.max(300, Math.min(dS, dd * 1.5)); }
       let first0 = Math.max(20, Math.min(100, dS * 0.03)), step = Math.max(25, Math.min(100, dS * 0.04)); // v859: モデルから離す量・段の間隔(そのモデルの大きさから)
-      if (dimArrPxMm > 1e-6) { // v860: 画面の上で、数値の高さ(約17px)+すき間 → mm
-        const hPx = 17 * dimensionTagScale();
-        first0 = Math.max(3, (hPx + 18) / dimArrPxMm); // モデルの外形から一番内側の寸法線まで: 数値の高さ+上下のすき間
-        step = Math.max(3, (hPx + 14) / dimArrPxMm);   // 段の間隔: 数値の高さ+すき間
+      { // v862: 「拡大縮小すると寸法線の長さが変わる」。間隔をいまの拡大率から決めるのをやめ、その寸法のモデル(配管・サブアセンブリ)を
+        //  画面いっぱい(約600px)に映したときに「数値の高さ(約17px)+すき間」になる長さ(mm)で決める。拡大・縮小しても寸法線の位置・寸法補助線の長さは変わらない
+        const hPx = 17 * dimensionTagScale(), pxRef = 600 / Math.max(100, dS);
+        first0 = Math.max(3, (hPx + 18) / pxRef); // モデルの外形から一番内側の寸法線まで
+        step = Math.max(3, (hPx + 14) / pxRef);   // 段の間隔
       }
       const tiers = [], gapU = dS * 0.002, nearU = dS * 0.06;
       const order = items.map((r, k) => k).sort((x, y) => (sp[x][1] - sp[x][0]) - (sp[y][1] - sp[y][0]) || sp[x][0] - sp[y][0]);
@@ -42902,48 +42903,64 @@ pmi._lineFarPoint = null;
       const n0 = nrm(cross(A.ax, B.ax)); if (len3(n0) < 0.5) continue;
       for (const [R, tX, sX, oDir, inR] of [[A, xi.tA, xi.sA, mul(B.ax, -xi.sB), inA], [B, xi.tB, xi.sB, mul(A.ax, -xi.sA), inB]]) {
         // エルボの端面: この中心線の近くにあるエルボの頂点のうち、交点から一番遠い所
+        // (差し込み式のエルボでは、ここは差し込まれた配管の先端(受け口の奥)になる)
         let tEnd = null;
         for (const q of EP) { const t = dot(sub(q, R.o), R.ax); if (!inR(t) || radial(R, q) > R.rOut * 1.15) continue; if (tEnd == null || (sX > 0 ? t < tEnd : t > tEnd)) tEnd = t; }
         if (tEnd == null) continue;
         const L = Math.abs(tX - tEnd); if (!(L > R.rOut * 0.3)) continue;
+        // v863: 「配管の挿入部も込みで」。差し込み式のエルボ(受け口がある)は、エルボ自体の端面(受け口の口)が配管の先端より外にある。
+        //  交点〜配管の先端(内側)と、交点〜エルボの端面(外側)の2段で出す。突合せ溶接のエルボ(差し込みが無い)は従来どおり1つ
+        let tFace = tEnd;
+        { const lim = L * 3 + R.rOut;
+          for (const q of EP) { const t = dot(sub(q, R.o), R.ax), v = (tX - t) * sX; if (v < L || v > lim || radial(R, q) > R.rOut * 3) continue; if (sX > 0 ? t < tFace : t > tFace) tFace = t; } }
+        const socket = Math.abs(tFace - tEnd) >= 1;
         const h = H, ARR_L = h * 0.95, ARR_W = h * 0.16, OVER = h * 0.43, TXT_GAP = h * 0.3, GAP = h * 0.5;
         let od = mul(oDir, -1); od = nrm(sub(od, mul(R.ax, dot(od, R.ax)))); if (len3(od) < 0.5) continue; // 曲がりの外側
         const xd = dot(cross(R.ax, od), n0) >= 0 ? R.ax.slice() : mul(R.ax, -1);
         const P = (t, k) => add(add(R.o, mul(R.ax, t)), mul(od, k));
-        let rMax = R.rOut; for (const q of EP) { const t = dot(sub(q, R.o), R.ax); if (!inR(t)) continue; const s2 = dot(sub(sub(q, R.o), mul(R.ax, t)), od); if (s2 > rMax) rMax = s2; }
+        const inAll = (t) => { const v = (tX - t) * sX; return v >= -1 && v <= Math.abs(tX - tFace) + 1; };
+        let rMax = R.rOut; for (const q of EP) { const t = dot(sub(q, R.o), R.ax); if (!inAll(t)) continue; const s2 = dot(sub(sub(q, R.o), mul(R.ax, t)), od); if (s2 > rMax) rMax = s2; }
         const D = Math.max(rMax, R.rOut) + h * 2.2;
-        const valStr = String(Math.round(L));
-        const d0 = P(tEnd, D), d1 = P(tX, D), dirE = tX > tEnd ? 1 : -1;
-        const lines = [[P(tEnd, R.rOut + GAP), P(tEnd, D + OVER)], [P(tX, GAP), P(tX, D + OVER)], [d0, d1]];
-        const arrow = (tip, dir) => { const base = add(tip, mul(dir, ARR_L)); return [add(base, mul(od, ARR_W)), tip, sub(base, mul(od, ARR_W))]; };
-        const tris = [arrow(d0, mul(R.ax, dirE)), arrow(d1, mul(R.ax, -dirE))]; const counts = [1, 1];
-        const useG = [...valStr].every((ch) => digit.has(ch));
-        let refH = 0; if (useG) for (const ch of valStr) refH = Math.max(refH, digit.get(ch).y1 - digit.get(ch).y0);
-        const kG = useG && refH > 0 ? h / refH : 0, SP = h * 0.15;
-        const ws = [...valStr].map((ch) => useG ? (digit.get(ch).x1 - digit.get(ch).x0) * kG : h * 0.6);
-        const totalW = ws.reduce((s2, w2) => s2 + w2, 0) + SP * (ws.length - 1);
-        const org = add(mul(add(d0, d1), 0.5), mul(od, TXT_GAP));
-        let x = -totalW / 2;
-        [...valStr].forEach((ch, ci) => {
-          if (useG) { const G = digit.get(ch); const tr2 = G.tris.map((tr) => tr.map((q) => add(add(org, mul(xd, x + (q[0] - G.x0) * kG)), mul(od, (q[1] - G.y0) * kG)))); for (const tr of tr2) tris.push(tr); counts.push(tr2.length); }
-          else for (const pl of STROKE[ch]) for (let m = 1; m < pl.length; m++) lines.push([pl[m - 1], pl[m]].map(([u, v]) => add(add(org, mul(xd, x + u * h)), mul(od, v * h))));
-          x += ws[ci] + SP;
-        });
-        // 中心線(一点鎖線)をエルボの端面の少し手前から交点の少し先まで、交点に「+」
-        const cs = h * 0.9;
-        const cl = [{ a: r3(P(tEnd - dirE * h * 1.5, 0)), b: r3(P(tX + dirE * h * 1.2, 0)), k: 'c' },
-          { a: r3(sub(xi.X, mul(A.ax, cs))), b: r3(add(xi.X, mul(A.ax, cs))), k: 'm' }, { a: r3(sub(xi.X, mul(B.ax, cs))), b: r3(add(xi.X, mul(B.ax, cs))), k: 'm' }];
-        const anchor = mul(add(add(d0, d1), org), 1 / 3);
-        out.push({
-          id: 'elbx:' + occ + ':' + best.l + ':' + (R === A ? 'a' : 'b'), name: '距離 エルボの中心(中心線の交点)〜端面(計算値) ' + valStr,
-          category: 'dimension', value: valStr,
-          _semanticDef: null, _semanticInfo: null, weldSize: null, weldSizeSource: null, weldSym: null,
-          noteShape: null, noteOutlinePoints: null, noteOutlineLocal2D: null,
-          anchor: r3(anchor), lines: lines.map((ln) => ln.map(r3)), tris: tris.map((tr) => tr.map(r3)), trisFull: tris.map((tr) => tr.map(r3)), trisFullCounts: counts,
-          annotationPlane: { normal: n0.slice(), xDir: xd.slice(), name: '中心線の交点' },
-          _subOcc: occ, _fromOcc: occ, _subFile: fileName,
-          _elbowX: true, _elbowLeaf: best.l, _extraLines: cl, _cutAxis: R.ax.slice(),
-        });
+        const dirE = tX > tEnd ? 1 : -1;
+        const mk = (tE, Dd, ext0, idSuf, nm) => {
+          const valStr = String(Math.round(Math.abs(tX - tE)));
+          const d0 = P(tE, Dd), d1 = P(tX, Dd);
+          const lines = [[P(tE, ext0 + GAP), P(tE, Dd + OVER)], [P(tX, GAP), P(tX, Dd + OVER)], [d0, d1]];
+          const arrow = (tip, dir) => { const base = add(tip, mul(dir, ARR_L)); return [add(base, mul(od, ARR_W)), tip, sub(base, mul(od, ARR_W))]; };
+          const tris = [arrow(d0, mul(R.ax, dirE)), arrow(d1, mul(R.ax, -dirE))]; const counts = [1, 1];
+          const useG = [...valStr].every((ch) => digit.has(ch));
+          let refH = 0; if (useG) for (const ch of valStr) refH = Math.max(refH, digit.get(ch).y1 - digit.get(ch).y0);
+          const kG = useG && refH > 0 ? h / refH : 0, SP = h * 0.15;
+          const ws = [...valStr].map((ch) => useG ? (digit.get(ch).x1 - digit.get(ch).x0) * kG : h * 0.6);
+          const totalW = ws.reduce((s2, w2) => s2 + w2, 0) + SP * (ws.length - 1);
+          const org = add(mul(add(d0, d1), 0.5), mul(od, TXT_GAP));
+          let x = -totalW / 2;
+          [...valStr].forEach((ch, ci) => {
+            if (useG) { const G = digit.get(ch); const tr2 = G.tris.map((tr) => tr.map((q) => add(add(org, mul(xd, x + (q[0] - G.x0) * kG)), mul(od, (q[1] - G.y0) * kG)))); for (const tr of tr2) tris.push(tr); counts.push(tr2.length); }
+            else for (const pl of STROKE[ch]) for (let m = 1; m < pl.length; m++) lines.push([pl[m - 1], pl[m]].map(([u, v]) => add(add(org, mul(xd, x + u * h)), mul(od, v * h))));
+            x += ws[ci] + SP;
+          });
+          // 中心線(一点鎖線)をエルボの端面の少し手前から交点の少し先まで、交点に「+」
+          const cs = h * 0.9;
+          const cl = [{ a: r3(P(tFace - dirE * h * 1.5, 0)), b: r3(P(tX + dirE * h * 1.2, 0)), k: 'c' },
+            { a: r3(sub(xi.X, mul(A.ax, cs))), b: r3(add(xi.X, mul(A.ax, cs))), k: 'm' }, { a: r3(sub(xi.X, mul(B.ax, cs))), b: r3(add(xi.X, mul(B.ax, cs))), k: 'm' }];
+          const anchor = mul(add(add(d0, d1), org), 1 / 3);
+          out.push({
+            id: 'elbx:' + occ + ':' + best.l + ':' + (R === A ? 'a' : 'b') + idSuf, name: nm + valStr,
+            category: 'dimension', value: valStr,
+            _semanticDef: null, _semanticInfo: null, weldSize: null, weldSizeSource: null, weldSym: null,
+            noteShape: null, noteOutlinePoints: null, noteOutlineLocal2D: null,
+            anchor: r3(anchor), lines: lines.map((ln) => ln.map(r3)), tris: tris.map((tr) => tr.map(r3)), trisFull: tris.map((tr) => tr.map(r3)), trisFullCounts: counts,
+            annotationPlane: { normal: n0.slice(), xDir: xd.slice(), name: '中心線の交点' },
+            _subOcc: occ, _fromOcc: occ, _subFile: fileName,
+            _elbowX: true, _elbowLeaf: best.l, _extraLines: cl, _cutAxis: R.ax.slice(),
+          });
+        };
+        if (!socket) mk(tEnd, D, R.rOut, '', '距離 エルボの中心(中心線の交点)〜端面(計算値) ');
+        else {
+          mk(tEnd, D, rMax, '', '距離 エルボの中心(中心線の交点)〜配管の先端(差し込み部の奥・計算値) ');
+          mk(tFace, D + h * 2.4, rMax, ':f', '距離 エルボの中心(中心線の交点)〜エルボの端面(計算値) ');
+        }
       }
     }
     return out;
