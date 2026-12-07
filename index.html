@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v867</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v869</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -12557,6 +12557,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     bomRowOccs = new Map();
     if (!partsTables.length || !occNodes.length) return;
     const rowsAll = bomTableRows(partsTables[0]);
+    // v869: 番号が1から続かない部品表(サブアセンブリ・部品のSTEPの表。例: 番号が「5」だけの表)を、親の部品表(1,2,3…)として扱わない
+    try { const mb = bomRowMapBuiltin(partsTables[0]); if (mb && [...mb.keys()].some((n, i) => n !== i + 1)) return; } catch (e) { /* 従来どおり */ }
     if (!rowsAll || !rowsAll.length) return;
     // v416: 見出しの行(「部品番号」「部品名」)も行として数えられるようになったため、
     // 番号が1から始まる行を探す(先頭の見出しの行を飛ばす)
@@ -12973,9 +12975,44 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   }
   // v797: 「サブアセンブリでも、部品番号(□1など)や部品を触ると部品表をハイライト」。サブアセンブリのSTEPの部品表の、
   //  番号の列を読んで「番号 → 表の行」を求め、選んだ照合番号・部品に当たる行を強調する
+  // v869: 「一部の部品を選んでも部品情報が出ない」。部品表の番号が 1,6,9 や 2,7,4,10 のように1から続かない表では、上から1,2,3…と
+  //  みなして数字の形の見本を作っていたため、番号もバルーンの数字も読み違え、部品表の行と結び付かなかった。
+  //  SOLIDWORKSの表の数字の形(BUILTIN_DIGITS)で、部品表の欄(最初の見出し〜次の見出し)の番号の列をそのまま読む。
+  //  全部の行が読めて番号が重ならないときだけ使う(読めない表は従来の方法)
+  // v869: 表の欄の見出しの行(「部品表」「カッティングリスト」)。セルが1つの行に加え、右端に空のセルが残っている見出し
+  //  (40A-雑用水管-4 のカッティングリスト)も、文字が1つのセルにしか無ければ見出しとする
+  function tableTitleRow(info, ri) {
+    const r = info.rows[ri]; if (!r) return false;
+    const cs = new Set(); for (const g of info.groups) if (g.row === ri) cs.add(g.cell);
+    if (!cs.size) return false;
+    return r.cells.length === 1 || (r.cells.length === 2 && cs.size === 1);
+  }
+  function bomRowMapBuiltin(t) {
+    if (!t._rowInfo) layoutPartsTable(t, 'shrink');
+    const info = t._rowInfo; if (!info || !info.rows || !info.rows.length) return null;
+    const order = info.rows.map((r, i) => i).sort((x, y) => info.rows[y].cy - info.rows[x].cy);
+    const has = (ri) => info.groups.some((g) => g.row === ri);
+    const titleRows = order.filter((ri) => tableTitleRow(info, ri));
+    let start = 0, end = order.length;
+    if (titleRows.length) { start = order.indexOf(titleRows[0]) + 1; if (titleRows.length > 1) end = order.indexOf(titleRows[1]); }
+    const tps = builtinDigitTemplates();
+    const m = new Map(); let header = 0;
+    for (let k = start; k < end; k++) {
+      const ri = order[k]; if (!has(ri)) continue;
+      const gs = info.groups.filter((g) => g.row === ri && g.cell === 0);
+      const chars = gs.flatMap((g) => g.comps).sort((x, y) => x.x0 - y.x0).map((c) => c.idx.map((i) => info.tris[i]));
+      const ds = chars.map((ch) => readDigitWith(tps, ch));
+      if (!chars.length || chars.length > 3 || ds.some((d) => d == null)) { if (m.size === 0 && header === 0) { header++; continue; } return null; } // 見出しの行は1行だけ飛ばす(欄の終わりは次の見出しの行: tableTitleRow)
+      const n = parseInt(ds.join(''), 10);
+      if (!(n >= 1)) return null;
+      if (!m.has(n)) m.set(n, ri); // 同じ番号の行が2つある表(25A-雑用水管-5-2 の「10」)は、上の行を使う
+    }
+    return m.size ? m : null;
+  }
   function subTableRowMap(t) {
     if (t._rowMap !== undefined) return t._rowMap;
     t._rowMap = null;
+    try { const mb = bomRowMapBuiltin(t); if (mb && [...mb.keys()].some((n, i) => n !== i + 1)) { t._rowMap = mb; t._rowMapBuiltin = true; return mb; } } catch (e) { /* 従来の方法 */ }
     try {
       const rows = bomTableRows(t); if (!rows || !rows.length || !bomDigitTemplates) throw 0;
       const m = new Map(); let expect = 1;
@@ -12997,7 +13034,14 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     pmi._sbNum = null;
     try {
       if (pmi.category === 'note' && !bomDigitTemplates && partsTables[0]) subTableRowMap(partsTables[0]); // v828: 番号の列が先頭にない表でも見本を作る
-      if (pmi.category !== 'note' || !bomDigitTemplates) return null;
+      // v869: 部品表の番号が1から続かない表(bomRowMapBuiltin)のSTEPのバルーンは、SOLIDWORKSの数字の形で読む
+      let useB = false;
+      try {
+        const sb = pmi._subOcc != null && typeof subBomTables !== 'undefined' ? subBomTables.get(pmi._subOcc) : null;
+        const tbs = pmi._subOcc != null ? (sb && sb.tables) || [] : (bomRowLayout && bomRowLayout.size ? [] : partsTables || []);
+        useB = tbs.some((t) => { subTableRowMap(t); return !!t._rowMapBuiltin; });
+      } catch (e) { useB = false; }
+      if (pmi.category !== 'note' || (!bomDigitTemplates && !useB)) return null;
       const tf = pmi.trisFull, cnt = pmi.trisFullCounts; if (!tf || !cnt || !pmi.annotationPlane) return null;
       // v828: 「他のバルーンでも」。記録された面の向きで読めないバルーンは、画面に描いている文字の向き、
       // 文字の三角形から求めた面の順に読み直す
@@ -13017,7 +13061,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         const up = v3.norm(v3.cross(n, xDir));
         const P = (q) => [v3.dot(q, xDir), v3.dot(q, up)];
         let k = 0; const digits = []; let other = 0;
-        for (const c of cnt) { const ch = tf.slice(k, k + c).map((tr) => tr.map(P)); k += c; const d = readTableDigit(ch); if (d != null) { let x0 = Infinity; for (const tr of ch) for (const q of tr) x0 = Math.min(x0, q[0]); digits.push({ d, x0 }); } else other++; }
+        for (const c of cnt) { const ch = tf.slice(k, k + c).map((tr) => tr.map(P)); k += c; const d = useB ? readDigitWith(builtinDigitTemplates(), ch) : readTableDigit(ch); if (d != null) { let x0 = Infinity; for (const tr of ch) for (const q of tr) x0 = Math.min(x0, q[0]); digits.push({ d, x0 }); } else other++; }
         if (!digits.length || digits.length > 3 || other > 1) continue;
         pmi._sbNum = parseInt(digits.sort((a, b) => a.x0 - b.x0).map((x) => x.d).join(''), 10);
         break;
@@ -13046,15 +13090,53 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (_partBomFor === occSelected && _partBomLen === pmiList.length) return _partBomRes;
     _partBomFor = occSelected; _partBomLen = pmiList.length; _partBomRes = null;
     const t = partsTables[0]; const rm = t ? subTableRowMap(t) : null; if (!rm) return null;
-    const sel = occSelected, pk = occNodes[sel].productKey;
-    const hit = (o) => o === sel || isOccWithin(o, sel) || (pk != null && occNodes[o] && occNodes[o].productKey === pk);
-    for (const q of pmiList) {
-      if (!q || q.category !== 'note' || q._subOcc != null) continue;
-      const ow = pmiOwners.get(q.id) || []; if (!ow.some(hit)) continue;
-      const n = q._bomNum != null ? q._bomNum : subBalloonNum(q);
-      if (n != null && rm.has(n)) { _partBomRes = { kind: 'single', num: n }; break; }
-    }
+    let n = leafBomNum(occSelected, (q) => q._subOcc == null, (q) => (q._bomNum != null ? q._bomNum : subBalloonNum(q)), (k) => rm.has(k));
+    if (n == null && rm.size === 1) n = [...rm.keys()][0]; // v869: 品目が1行だけの部品表(40A-雑用水管-3 など)は、どの部品もその行
+    if (n != null) _partBomRes = { kind: 'single', num: n };
     return _partBomRes;
+  }
+  // v868: 「部品を選んだとき、部品表とカッティングリストの両方が要るのにカッティングリストだけになる」。部品表の番号は、選んだ部品を
+  //  指している照合番号(同じ製品の別の配置も)からしか求めていなかったため、照合番号の付いていない配管(同じ品目の別の配管には付いている)では
+  //  部品表の行が出なかった。部品の名前の「ID00n」が同じ部品(同じ品目)を指す照合番号も使う。それでも無いときは、このSTEPの照合番号が
+  //  すべて「名前のIDの番号 = 部品表の番号」になっている(2種類以上で確かめられる)ときに限り、名前のIDの番号を部品表の番号とする
+  function leafBomNum(leaf, noteOk, numOf, hasRow, noPipe) {
+    if (!(leaf >= 0 && occNodes[leaf])) return null;
+    const r0 = leafBomNum0(leaf, noteOk, numOf, hasRow);
+    if (r0 != null || noPipe) return r0;
+    // v869: 「一部の部品を選んでも部品情報が出ない」(80A-汚水供給管の照合番号の付いていない配管など)。カッティングリストの行がある部品(配管)は、
+    //  照合番号から部品表の番号が分かるほかの配管がすべて同じ番号なら、その番号とする
+    const isCut = (l) => pmiList.some((q) => q && q._cutLeaf === l && /^\d+$/.test(String(q._cutId)));
+    if (!isCut(leaf)) return null;
+    const base = occNodes[leaf].parent;
+    const nums = new Set();
+    const seen = new Set();
+    for (const q of pmiList) {
+      if (!q || q._cutLeaf == null || seen.has(q._cutLeaf) || q._cutLeaf === leaf || !/^\d+$/.test(String(q._cutId))) continue;
+      const l = q._cutLeaf; seen.add(l);
+      if (base >= 0 && !isOccWithin(l, base)) continue;
+      const n = leafBomNum0(l, noteOk, numOf, hasRow); if (n != null) nums.add(n);
+    }
+    return nums.size === 1 ? [...nums][0] : null;
+  }
+  function leafBomNum0(leaf, noteOk, numOf, hasRow) {
+    const fam = (o) => { const m = /ID0*(\d+)/i.exec(occDisplayName(occNodes[o]) || ''); return m ? m[1] : null; };
+    const pk = occNodes[leaf].productKey, fl = fam(leaf);
+    const direct = (o) => o === leaf || isOccWithin(o, leaf) || (pk != null && occNodes[o] && occNodes[o].productKey === pk);
+    let byFam = null;
+    const pairs = [];
+    for (const q of pmiList) {
+      if (!q || q.category !== 'note' || !noteOk(q)) continue;
+      const ow = pmiOwners.get(q.id) || []; if (!ow.length) continue;
+      const n = numOf(q); if (n == null || !hasRow(n)) continue;
+      if (ow.some(direct)) return n;
+      for (const o of ow) { const f = fam(o); if (f != null) { pairs.push([f, n]); if (byFam == null && fl != null && f === fl) byFam = n; } }
+    }
+    if (byFam != null) return byFam;
+    if (fl != null && hasRow(parseInt(fl, 10)) && pairs.length) {
+      const fs = new Set(pairs.map((x) => x[0]));
+      if (fs.size >= 2 && pairs.every((x) => parseInt(x[0], 10) === x[1])) return parseInt(fl, 10);
+    }
+    return null;
   }
   // v830: 「配管を選んでもカッティングリストの行は強調されない」。選んだ配管(部品)・その配管を指す注記<n>・カッティングリストの寸法から、
   //  カッティングリストのIDを求め、その行(表の行の番号)を返す: { t: 表, ri: 行 }
@@ -13077,6 +13159,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         if (c.length > 1 && cp) { const m = c.find((x) => cp._cutRI != null && x.rowIndex === cp._cutRI) || c.find((x) => cp._cutLen != null && String(x.len) === String(cp._cutLen)); if (m) return m; }
         return c[0];
       };
+      // v868: 「親アセンブリのバルーンを押したときに部品のカッティングリストが出る」。親アセンブリの照合番号(親の部品表の番号)は
+      //  サブアセンブリ全体を指すもので、指示線の先がたまたま触れている配管のカッティングリストの行は関係ない。出さない
+      if (sel && sel._subOcc == null && sel._cutLeaf == null && (sel._bomNum != null || (bomRowLayout && bomRowLayout.size))) return null;
       let leaves = [], tipLeaf = null;
       if (sel) {
         if (sel._cutLeaf != null) leaves = [sel._cutLeaf];
@@ -13123,7 +13208,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const trisOf = (r, c) => info.groups.filter((g) => g.row === r && g.cell === c).flatMap((g) => g.comps).flatMap((cp) => cp.idx.map((i) => info.tris[i]));
     const at = order.indexOf(ri); if (at < 0) return '';
     let hdr = -1;
-    for (let k = at - 1; k >= 0; k--) { const r = order[k]; if (info.rows[r].cells.length === 1 && info.groups.some((g) => g.row === r)) { hdr = k + 1 < at ? order[k + 1] : -1; break; } }
+    for (let k = at - 1; k >= 0; k--) { const r = order[k]; if (tableTitleRow(info, r)) { hdr = k + 1 < at ? order[k + 1] : -1; break; } }
     const ncol = info.rows[ri].cells.length;
     let cells = '';
     for (let c = 0; c < ncol; c++) {
@@ -13181,15 +13266,14 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       if (sel && sel.category === 'note' && sel._subOcc != null) { const n = subBalloonNum(sel); if (n != null) return { sub: sel._subOcc, num: n }; }
       if (occSelected >= 0 && occNodes[occSelected] && occNodes[occSelected].childCount === 0) {
         // 選んだ部品を指している照合番号(同じ部品の別の配置も)から番号を求める
-        const leaf = occSelected, pk = occNodes[leaf].productKey;
+        const leaf = occSelected;
         for (let a = occNodes[leaf].parent; a >= 0; a = occNodes[a].parent) {
           if (!(typeof subBomTables !== 'undefined' && subBomTables.get(a))) continue;
-          for (const q of pmiList) {
-            if (q.category !== 'note' || q._subOcc !== a) continue;
-            const n = subBalloonNum(q); if (n == null) continue;
-            const ow = pmiOwners.get(q.id) || [];
-            if (ow.some((o) => o === leaf || (occNodes[o] && occNodes[o].productKey === pk && isOccWithin(o, a)))) return { sub: a, num: n };
-          }
+          // v868: 同じ品目(名前のID00n)の部品を指す照合番号も使う(leafBomNum参照)。番号は、そのサブアセンブリの部品表にある行だけ
+          const rms = (subBomTables.get(a).tables || []).map((t) => subTableRowMap(t)).filter(Boolean);
+          const n = leafBomNum(leaf, (q) => q._subOcc === a && (pmiOwners.get(q.id) || []).every((o) => o === a || isOccWithin(o, a)), (q) => subBalloonNum(q), (k) => !rms.length || rms.some((rm) => rm.has(k)));
+          if (n != null) return { sub: a, num: n };
+          if (rms.length === 1 && rms[0].size === 1) return { sub: a, num: [...rms[0].keys()][0] }; // v869: 品目が1行だけの部品表
           break;
         }
       }
@@ -15531,7 +15615,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         if (!t._rowInfo) layoutPartsTable(t, 'shrink');
         const info = t._rowInfo; if (!info || !info.rows || !info.rows.length) continue;
         const order = info.rows.map((r, i) => i).sort((x, y) => info.rows[y].cy - info.rows[x].cy);
-        const titleRows = order.filter((ri) => info.rows[ri].cells.length === 1 && info.groups.some((g) => g.row === ri));
+        const titleRows = order.filter((ri) => tableTitleRow(info, ri));
         if (!titleRows.length) continue;
         const start = order.indexOf(titleRows[0]);
         const end = titleRows.length > 1 ? order.indexOf(titleRows[1]) : order.length;
@@ -42338,7 +42422,7 @@ pmi._lineFarPoint = null;
     const order = info.rows.map((r, i) => i).sort((a, b) => info.rows[b].cy - info.rows[a].cy); // 上から
     const compsOf = (ri, ci) => info.groups.filter((g) => g.row === ri && g.cell === ci).flatMap((g) => g.comps).sort((a, b) => a.x0 - b.x0);
     // 見出し(1つのセルだけの行)のうち、一番上(「部品表」)以外の下にある欄をカッティングリストとみなす
-    const titleRows = order.filter((ri) => info.rows[ri].cells.length === 1 && info.groups.some((g) => g.row === ri));
+    const titleRows = order.filter((ri) => tableTitleRow(info, ri));
     if (titleRows.length < 2) return [];
     const out = [];
     for (let ti = 1; ti < titleRows.length; ti++) {
@@ -42479,6 +42563,16 @@ pmi._lineFarPoint = null;
     if (off > rad.length * (rIn >= rOut * 0.75 ? 0.3 : 0.05)) return null;
     const L = s1 - s0;
     if (!(L > rOut * 0.3)) return null;
+    // v868: 「部品表にしか無い部品(径違いソケット)を選ぶとカッティングリストが出る」。端の形しか頂点が無い短い継手は、上の
+    //  外径・内径の確かめ(端の近くは数えない)を素通りして配管とみなされ、カッティングリストの行が割り当てられていた。
+    //  配管の頂点の軸からの距離は外径・内径(開先があれば途中の1段)だけに集まる。段の数が多い・肉が厚すぎるものは配管としない
+    {
+      const rs = rad.filter((r) => r > rOut * 0.3).sort((x, y) => x - y);
+      let groups = 0, prev = -Infinity, cnt = 0;
+      for (const r of rs) { if (r - prev > rOut * 0.03) { if (cnt >= Math.max(3, rs.length * 0.01)) groups++; cnt = 0; } cnt++; prev = r; }
+      if (cnt >= Math.max(3, rs.length * 0.01)) groups++;
+      if (groups > 3 || rIn < rOut * 0.55) return null;
+    }
     const c0 = [cx + ax[0] * s0, cy + ax[1] * s0, cz + ax[2] * s0], c1 = [cx + ax[0] * s1, cy + ax[1] * s1, cz + ax[2] * s1];
     return { leaf, axis: ax, c0, c1, len: L, rOut, center: [cx, cy, cz] };
   }
@@ -42651,7 +42745,7 @@ pmi._lineFarPoint = null;
     yield 0;
     const R = rows.length, Pn = pipes.length;
     const preUsed = new Set(preRow.values());
-    const cost = rows.map((r, ri) => pipes.map((p, pi) => { if (preRow.has(ri) || preUsed.has(pi)) return null; const d = parseFloat(r.len) - p.len; return d >= -8 && d <= 30 ? d * d : null; }));
+    const cost = rows.map((r, ri) => pipes.map((p, pi) => { if (preRow.has(ri) || preUsed.has(pi)) return null; const d = parseFloat(r.len) - p.len; return d >= -8 && d <= 30 ? (d < 0 ? 4 * d * d : d * d) : null; })); // v868: リストの方が短い組は起こりにくいので、同じ差なら長い側の組を選ぶ
     let assign = new Array(R).fill(-1);
     if (Pn <= 16) {
       const memo = new Map();
