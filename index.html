@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v878</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v879</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -13241,7 +13241,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         let msg = cr.leaf != null ? cutLeafMismatch.get(cr.leaf) : null; // v842
         if (cr.byNote && cr.leaf != null && cr.leafId == null && occNodes[cr.leaf] && /ID\d/i.test(occDisplayName(occNodes[cr.leaf]) || '')) msg = 'CADのデータが食い違っています: この注記<' + cr.id + '>が指している部品「' + (occDisplayName(occNodes[cr.leaf]) || '') + '」は、カッティングリストのどの行とも長さが合いません';
         else if (cr.byNote) msg = (cr.leafId != null && cr.leafId !== cr.id) ? 'CADのデータが食い違っています: この注記<' + cr.id + '>が指している配管「' + (occDisplayName(occNodes[cr.leaf]) || '') + '」は、長さと名前からカッティングリストの ID ' + cr.leafId + ' と判断しています(配管を選ぶと ID ' + cr.leafId + ' の行が出ます)' : null; // v843
-        out.push([cr.t, cr.ri, 'カッティングリスト ID ' + cr.id, msg]);
+        void msg; out.push([cr.t, cr.ri, 'カッティングリスト ID ' + cr.id, null]); // v879: 「データと食い違っているようなことは書かないで」。食い違いの説明は出さない
       }
     } catch (e) { /* 出さない */ }
     return out;
@@ -21357,6 +21357,10 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
               if (bestPair) arrowClusterGroups = bestPair;
             }
           }
+          // v879: 「上面から見ているのに寸法線が斜め」(80A-汚水供給管の 75.2)。ビューアが作った寸法(カッティングリスト・JISの寸法表・エルボ)の
+          //  数値の小数点(三角形2枚)を端末記号と取り違え、寸法線の片方の端が寸法補助線の先へずれていた。ビューアが作った寸法は、
+          //  作ったときの最初の2枚(両端の矢印)をそのまま端末記号にする
+          if ((pmi._cutLeaf != null || pmi._elbowX || pmi._jisDim || pmi._calcRemainder) && Array.isArray(pmi.tris) && pmi.tris.length >= 2) arrowClusterGroups = [[0], [1]];
           const dimArrowScale = dimensionTagScale();
           // v147: ユーザーから「(端末記号は)あるにはあるが、おおもとを
           // 大きくしてほしい」との指摘があった。上のdimArrowScaleは
