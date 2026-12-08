@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v870</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v871</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -29794,7 +29794,7 @@ pmi._lineFarPoint = null;
         if (st.tg !== tg || st.idk !== idk || (st.vk !== vSigQ && st.giveUp)) { st.vk = vSigQ; if (st.tg !== tg) window.__lcLastPx = 0; st.tg = tg; st.idk = idk; st.fit = false; st.shrink = 0; st.att = 0; st.best = null; st.px = window.__lcPx || SA_READ_PX; st.giveUp = false; st.force = false; st.manyN = 0; st.wide = false; st.shownPartial = false; st.t0 = performance.now(); st.p0 = window.__lcPausedAcc || 0; st.w0 = saVt; }
         const later = window.__lcFirstTg === tg; // 一斉表示を押したあとの最初の並べ方が済んだ(回した・選び直したあと): モデルの大きさは変えず、種類ごとに分けることもしない
         const ATT = later ? [{ f: 0, px: window.__lcLastPx || SA_READ_PX }, { f: 0, px: SA_MIN_PX }, { f: 0.72, px: SA_MIN_PX, shrinkOnly: true }, { f: 0.58, px: SA_MIN_PX, shrinkOnly: true }] : window.__lcPx ? [{ f: window.__lcFrac || 0.9, px: window.__lcPx }] : [{ f: 0.9, px: SA_READ_PX }, { f: 0.8, px: SA_MIN_PX }, /* v817(案2-D): 約10pxのままモデルだけ0.72倍・0.58倍に縮めて試す段階は、ほとんど置ききれず時間だけかかっていたので省く */ { f: 0.9, px: SA_MIN_PX }, { f: 0.72, px: SA_MIN_PX }, { f: 0.64, px: SA_MIN_PX }, { f: 0.56, px: SA_MIN_PX }, { f: 0.46, px: SA_MIN_PX }];
-        st.userZoomed = (window.__userZoomT || 0) > tg; // 一斉表示を押したあとに、利用者が拡大・縮小した
+        st.userZoomed = (window.__userZoomT || 0) > tg || !!window.__saUserCombo; // 一斉表示を押したあとに、利用者が拡大・縮小した // v871: 自分で選んだ組み合わせも、入りきらなければ文字を小さくして(約5pxまで)全部並べる
         if (st.att >= ATT.length) st.att = ATT.length - 1;
         if (!st.userZoomed) st.px = ATT[st.att].px;
         if (!st.giveUp) {
@@ -29921,7 +29921,7 @@ pmi._lineFarPoint = null;
             // その記号だけ少し遠くまで置き場所を探す
             const many = res.unplaced > Math.max(4, Math.round(items.length * 0.12)); // 置けない記号が多い(大きさを少し変えても入らない)
             if (many && ATT[st.att].px <= SA_MIN_PX) st.manyN = (st.manyN || 0) + 1;
-            const hopeless = !later && st.att === 0 && (res.unplaced >= Math.max(8, items.length * 0.15) || (items.length >= 40 && res.unplaced >= 3)); // v817: 記号が40以上(80Aなど)で約10pxで3つ以上置けないときも、すぐ分けて出す(大きさを変えて何度も試すと、表示まで時間がかかっていた) // 約10pxで8つ以上置けないときは、約8pxでも置ききれない(80Aなど)ので、すぐ分けて出す
+            const hopeless = !later && !window.__saUserCombo && st.att === 0 && (res.unplaced >= Math.max(8, items.length * 0.15) || (items.length >= 40 && res.unplaced >= 3)); // v817: 記号が40以上(80Aなど)で約10pxで3つ以上置けないときも、すぐ分けて出す(大きさを変えて何度も試すと、表示まで時間がかかっていた) // 約10pxで8つ以上置けないときは、約8pxでも置ききれない(80Aなど)ので、すぐ分けて出す
             if (!st.userZoomed && many && ATT[st.att].px > SA_MIN_PX && !hopeless) { let k = st.att + 1; while (k < ATT.length && ATT[k].px > SA_MIN_PX) k++; if (k < ATT.length) { st.att = k; st.px = ATT[k].px; st.fit = false; recurOrWait(); return; } }
             const elapsed = saVt - (st.w0 || 0); // v840: 探した回数の時計で数える(パソコンの速さで変わらない)
             const late = elapsed > 1200, hard = elapsed > 6000; // v817(案2-B): 1.2秒たっても置ききれないときは、探している途中の並びを先に出し、次のコマ以降も探し続ける(6秒で打ち切り、分けて出す)
@@ -29985,6 +29985,9 @@ pmi._lineFarPoint = null;
             if (!partial && visibleCategories.has('dimension')) saDimOverlapRecheck();
           }
           function lcSplit(its) {
+            // v871: 「PMIの表示方法で3つの内2つしか表示できない」。自分で種類ボタンを押して選んだ組み合わせは、まず分けずに、
+            //  記号を約5pxまで小さくして全部並べてみる。それでも重なり・交差なしで置ききれない(狭い画面など)ときだけ、従来どおり分けて出す
+            if (window.__saUserCombo && st.px > 5) return false;
             if (window.__lcSplitT === tg) return false; // 1回だけ
             window.__lcSplitT = tg; window.__lcSplitAt = performance.now();
             const cur = saCatState(), showW = window.__saUserCombo && window.__saLastClick === 'weld'; // 自分で「溶接記号」を足したときは溶接記号を出す
