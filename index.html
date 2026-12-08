@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v872</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v875</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -15441,10 +15441,12 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const z = [0, 0, n[1] > 0 ? -1 : 1];
     return v3.norm(v3.sub(z, n.map((v) => v * v3.dot(z, n))));
   }
-  function buildNoteFrames() {
-    noteFrameCache = new Map();
+  // v874: 注記の文字の面を、渡した注記の一覧について求める(フォルダで開いたサブアセンブリの注記は、カッティングリストを読む時点では
+  //  まだ pmiList に入っていないため、pmiList 以外の一覧にも使えるようにした)
+  function buildNoteFrames() { noteFrameCache = new Map(); computeNoteFramesFor(pmiList, noteFrameCache); }
+  function computeNoteFramesFor(list, cache) {
     const untrusted = [];
-    for (const pmi of pmiList) {
+    for (const pmi of list) {
       if (pmi.category !== 'note' || !isGenericPmiName(pmi.name)) continue;
       const g = noteGlyphSets(pmi);
       if (!g) continue;
@@ -15453,7 +15455,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         const x0 = v3.norm(ap.xDir);
         let x = v3.norm(v3.sub(x0, g.n.map((v) => v * v3.dot(x0, g.n))));
         if (v3.dot(v3.norm(ap.normal), g.n) < 0) x = x.map((v) => -v);
-        noteFrameCache.set(pmi.id, { n: g.n, xDir: x });
+        cache.set(pmi.id, { n: g.n, xDir: x });
       } else untrusted.push({ pmi, g });
     }
     // 同じ面(法線がそろう)ごとにまとめる
@@ -15554,7 +15556,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         const total = (multi ? 0 : tall * 1e-3) + score + worldTie;
         if (!best || total > best.total) best = { total, x: cx };
       }
-      for (const { pmi } of grp.items) noteFrameCache.set(pmi.id, { n, xDir: best.x });
+      for (const { pmi } of grp.items) cache.set(pmi.id, { n, xDir: best.x });
     }
   }
   function noteGlyphData(pmi) {
@@ -42707,6 +42709,7 @@ pmi._lineFarPoint = null;
       const pipeOfLeaf = new Map(pipes.map((p, pi) => [p.leaf, pi]));
       const lenOK = (ri, pi) => { const d = parseFloat(rows[ri].len) - pipes[pi].len; return d >= -12 && d <= 35; }; // 読み違い・指し違いの確かめ
       const byPipe = new Map(); // 配管 -> 注記で読んだ番号の集まり
+      let cutNoteFrames = null; // v874: 注記の文字の面(この一覧の注記について求める)
       noteNumsOfPipe = byPipe;
       for (const q of (notes || [])) {
         if (!q || q.category !== 'note') continue;
@@ -42717,7 +42720,7 @@ pmi._lineFarPoint = null;
         // v872: 「注記<1>を付けたのにカッティングリストが出ない」(40A 薬液供給管 3-3)。番号の文字が注記面(annotationPlane)とは
         //  違う向きの面に描かれている注記があり、注記面に写すと文字がつぶれて番号を読めず、注記からの対応づけが1つもできていなかった。
         //  画面に番号を描くときと同じ「文字の面」(noteFrameCache)があれば、その面で読む
-        try { if (!noteFrameCache || !noteFrameCache.has(q.id)) buildNoteFrames(); const fr = noteFrameCache && noteFrameCache.get(q.id); if (fr) { nn = fr.n; xD = fr.xDir; } } catch (e) { /* 注記面で読む */ }
+        try { if (!cutNoteFrames) { cutNoteFrames = new Map(); computeNoteFramesFor(notes || [], cutNoteFrames); } const fr = cutNoteFrames.get(q.id); if (fr) { nn = fr.n; xD = fr.xDir; } } catch (e) { /* 注記面で読む */ } // v874: フォルダで開いたサブアセンブリでも読めるように
         const uD = v3.norm(v3.cross(nn, xD));
         const P2 = (p) => [v3.dot(p, xD), v3.dot(p, uD)];
         const chars = []; let k = 0;
@@ -42749,9 +42752,11 @@ pmi._lineFarPoint = null;
       const lenGap = (ri, pi) => Math.abs(parseFloat(rows[ri].len) - pipes[pi].len);
       for (const [pi, set] of byPipe) {
         if (set.size !== 1) continue; // 同じ配管に違う番号が付いているときは使わない
-        const ri = (rowsOfId.get([...set][0]) || []).filter((r) => !preRow.has(r) && lenOK(r, pi)).sort((a, b) => lenGap(a, pi) - lenGap(b, pi))[0];
+        // v873: 注記<n>を最優先にする(カッティングリストの長さは切断長で、モデルの配管の長さとは合わないことがあるため、長さでは確かめない)。
+        //  同じIDの行が複数あるときだけ、長さの近い行を選ぶ
+        const ri = (rowsOfId.get([...set][0]) || []).filter((r) => !preRow.has(r)).sort((a, b) => lenGap(a, pi) - lenGap(b, pi))[0];
         if (ri == null) continue;
-        preRow.set(ri, pi); usedP.add(pi);
+        preRow.set(ri, pi); usedP.add(pi); if (!lenOK(ri, pi)) cutLenByNote.add(ri);
       }
       // 注記で決まらない行は、配管の名前(ID00n)で
       pipes.forEach((p, pi) => {
@@ -42820,12 +42825,13 @@ pmi._lineFarPoint = null;
         const nm = occDisplayName(occNodes[p.leaf]) || '', mm = /^ID0*(\d+)/i.exec(nm), nameId = mm ? parseInt(mm[1], 10) : null;
         const ns = [...(noteNumsOfPipe.get(pi) || [])].filter((n) => n !== id);
         const parts = [];
-        if (cutLenByNote.has(ri)) parts.push('配管の長さ(モデル' + Math.round(p.len) + 'mm)とカッティングリストの長さ(' + rows[ri].len + 'mm)が合いません'); // v872
+        // v873: 「長さまで合っているのに間違っていることになっている」。カッティングリストの長さは切断長(寸法から継手の差し込み代・弁などのギャップを
+        //  引いた長さ、企業の資料で確認)で、モデルの配管(継手や弁の中まで入っている)の長さとは一致しない。注記<n>で決めた行は、長さが違っても食い違いとしない
         if (ns.length) parts.push('この配管を指す注記は' + ns.map((n) => '<' + n + '>').join('') + 'です');
         if (nameId != null && nameId !== id) parts.push('配管の名前は「' + nm + '」です');
         if (!parts.length) continue;
         const why = (noteNumsOfPipe.get(pi) || new Set()).has(id) ? '注記<' + id + '>' : (nameId === id ? '配管の名前' : '長さ');
-        cutLeafMismatch.set(p.leaf, 'CADのデータが食い違っています: ' + parts.join('。') + '。' + (cutLenByNote.has(ri) ? why : '長さ(モデル' + Math.round(p.len) + 'mm・リスト' + rows[ri].len + 'mm)と' + why) + 'から ID ' + id + ' の行にしています'); // v872: 長さが合わない行は、長さを2回書かない
+        cutLeafMismatch.set(p.leaf, 'CADのデータが食い違っています: ' + parts.join('。') + '。' + (why === '長さ' ? '長さ(モデル' + Math.round(p.len) + 'mm・リスト' + rows[ri].len + 'mm)' : why) + 'から ID ' + id + ' の行にしています'); // v872: 長さが合わない行は、長さを2回書かない
       }
     } catch (e) { /* 書き添えない */ }
     // サブアセンブリ全体の中心(寸法を外側へ出す向きを決める)
@@ -42949,6 +42955,12 @@ pmi._lineFarPoint = null;
       }
     }
     const lenOfLeaf = new Map(); // v739
+    const cutDigitMap = new Map(); // v873: カッティングリストの欄の数字の形(モデルの長さを書くのに使う)
+    for (const r of rows) for (const dg of (r.digitGlyphs || [])) if (!cutDigitMap.has(dg.digit) && dg.tris && dg.tris.length) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const tr of dg.tris) for (const q of tr) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+      if (x1 > x0 && y1 > y0) cutDigitMap.set(dg.digit, { tris: dg.tris, x0, x1, y0, y1 });
+    }
     yield 0;
     for (let ri = 0; ri < R; ri++) {
       if (!(assign[ri] >= 0)) continue;
@@ -42957,15 +42969,15 @@ pmi._lineFarPoint = null;
       if (parseFloat(r.len) > 0) lenOfLeaf.set(p.leaf, parseFloat(r.len));
       if (placeOf.has(ri)) {
         const pl = placeOf.get(ri);
-        const q1 = buildCutListDim(occ, r, p, sc, fileName, null, 'a', pl); if (q1) { q1._cutSingle = true; out.push(q1); } // v712: どの表示でも配管のすぐ外側の1つだけ
+        const q1 = buildCutListDim(occ, r, p, sc, fileName, null, 'a', pl, cutDigitMap); if (q1) { q1._cutSingle = true; out.push(q1); } // v712: どの表示でも配管のすぐ外側の1つだけ
         continue;
       }
       // 寸法を置く面を2通り(軸のまわりに90°違い)作っておき、見る向きに合わせて面が正面に近い方を出す
       // (片方だけだと、見る向きによっては寸法の面を真横から見ることになり、寸法線が配管に重なって見えるため)
-      const qa = buildCutListDim(occ, r, p, sc, fileName, null, 'a');
+      const qa = buildCutListDim(occ, r, p, sc, fileName, null, 'a', null, cutDigitMap);
       if (qa) {
         out.push(qa);
-        const qb = buildCutListDim(occ, r, p, sc, fileName, qa.annotationPlane.normal, 'b');
+        const qb = buildCutListDim(occ, r, p, sc, fileName, qa.annotationPlane.normal, 'b', null, cutDigitMap);
         if (qb) out.push(qb);
       }
     }
@@ -43011,6 +43023,7 @@ pmi._lineFarPoint = null;
         cand.push({ q, t0, t1, w, wl, ext });
       }
       if (!cand.length) continue;
+      const rDone = new Set(); // v874
       // 同じ寸法線の上に並ぶもの(寸法線の位置が同じ)ごとにまとめる
       const groups = [];
       for (const c of cand) { let g = groups.find((G) => len3(sub(G.w, c.w)) < 10); if (!g) { g = { w: c.w, wl: c.wl, items: [] }; groups.push(g); } g.items.push(c); }
@@ -43021,7 +43034,7 @@ pmi._lineFarPoint = null;
         if (!ok) continue;
         for (const c of g.items) { (c.q._chainLeaves = c.q._chainLeaves || new Set()).add(p.leaf); }
         const lo = g.items[0].t0, hi = g.items[g.items.length - 1].t1;
-        const Lrow = lenOfLeaf.get(p.leaf) || L;
+        const Lrow = L; // v873: 並びの寸法の残りは、モデルの配管の長さから計算する(カッティングリストの長さ(切断長)は配管の長さと違うため)
         let ta, tb;
         if (Math.abs(lo) <= 1 && hi < L - 1) { ta = hi; tb = L; }
         else if (Math.abs(hi - L) <= 1 && lo > 1) { ta = 0; tb = lo; }
@@ -43029,6 +43042,7 @@ pmi._lineFarPoint = null;
         if (g.items.length < 2 && !(Math.abs(lo) <= 1 || Math.abs(hi - L) <= 1)) continue;
         const sum = g.items.reduce((s2, c) => s2 + parseFloat(c.q.value), 0);
         let val = Lrow - sum; if (!(val > 0.5)) continue;
+        { const rk = ta.toFixed(1) + '-' + tb.toFixed(1); if (rDone.has(rk)) continue; rDone.add(rk); } // v874: 同じ所の残りの長さは1つだけ(同じ寸法が2つの面に記録されていると、同じ番号の寸法が2つできていた)
         const valStr = Math.abs(val - Math.round(val)) < 0.05 ? String(Math.round(val)) : val.toFixed(1);
         if ([...valStr].some((ch) => ch !== '.' && !digit.has(ch))) continue;
         // 描く: 寸法線・寸法補助線・矢印・数値(かっこ付き)
@@ -43062,7 +43076,7 @@ pmi._lineFarPoint = null;
         const allPts = []; for (const ln of lines) allPts.push(...ln); for (const tr of tris) allPts.push(...tr);
         const anchor = mul(allPts.reduce((s2, q) => add(s2, q), [0, 0, 0]), 1 / allPts.length);
         out.push({
-          id: 'cut:' + occ + ':' + p.leaf + ':r', name: '距離 残りの長さ(計算値) ' + Lrow + '-(' + g.items.map((c) => c.q.value).join('+') + ')=(' + valStr + ')',
+          id: 'cut:' + occ + ':' + p.leaf + ':r' + (rDone.size ? rDone.size : ''), name: '距離 残りの長さ(計算値) ' + Lrow + '-(' + g.items.map((c) => c.q.value).join('+') + ')=(' + valStr + ')',
           category: 'dimension', value: valStr,
           _semanticDef: null, _semanticInfo: null, weldSize: null, weldSizeSource: null, weldSym: null,
           noteShape: null, noteOutlinePoints: null, noteOutlineLocal2D: null,
@@ -43593,7 +43607,28 @@ pmi._lineFarPoint = null;
     }
     return out;
   }
-  function buildCutListDim(occ, row, p, subCenter, fileName, odDir, variant, place) {
+  // v873: 「カッティングリストの長さと部品そのものの寸法はイコールにはならない」(切断長 = 寸法 − 継手・弁のギャップ)。配管を選んだときに配管の両端に
+  //  引く寸法には、カッティングリストの長さではなく、モデルの配管を測った長さを書く(カッティングリストの長さは、部品表の行の拡大表示で見る)。
+  //  数字の形は、カッティングリストの欄の数字の形を使う(そろわないときは小数点なし・欄の数字の形で書ける桁だけ)
+  function cutModelLenGlyphs(p, digitMap) {
+    const L = Math.round(p.len * 10) / 10;
+    const str = Math.abs(L - Math.round(L)) < 0.05 ? String(Math.round(L)) : L.toFixed(1);
+    if (!digitMap || [...str].some((ch) => ch !== '.' && !digitMap.has(ch))) return null;
+    let refH = 0; for (const ch of str) if (ch !== '.') { const G = digitMap.get(ch); refH = Math.max(refH, G.y1 - G.y0); }
+    if (!(refH > 0)) return null;
+    const SP = refH * 0.15, glyphs = []; let x = 0;
+    for (const ch of str) {
+      if (ch === '.') { const w = refH * 0.3, d = refH * 0.06; glyphs.push([[[x + w / 2 - d, 0], [x + w / 2 + d, 0], [x + w / 2 + d, 2 * d]], [[x + w / 2 - d, 0], [x + w / 2 + d, 2 * d], [x + w / 2 - d, 2 * d]]]); x += w + SP; continue; }
+      const G = digitMap.get(ch);
+      glyphs.push(G.tris.map((tr) => tr.map((q) => [x + (q[0] - G.x0), q[1] - G.y0])));
+      x += (G.x1 - G.x0) + SP;
+    }
+    return { str, glyphs };
+  }
+  function buildCutListDim(occ, row, p, subCenter, fileName, odDir, variant, place, digitMap) {
+    const mg = cutModelLenGlyphs(p, digitMap); // v873
+    const mlen = Math.round(p.len * 10) / 10, mstr = Math.abs(mlen - Math.round(mlen)) < 0.05 ? String(Math.round(mlen)) : mlen.toFixed(1);
+    const txtGlyphs = mg ? mg.glyphs : [], valText = mstr; // v875: 欄に無い数字(「7」など)があっても、数字はモデルの長さにする(切断長を書かない)
     const ax = p.axis;
     // 寸法を出す向き: 軸に垂直で、サブアセンブリの中心から外へ向かう向き(決まらなければ上向き)
     const perp = (v) => { const s = v3.dot(v, ax); return v3.sub(v, cutVScale(ax, s)); };
@@ -43627,13 +43662,13 @@ pmi._lineFarPoint = null;
     const counts = [1, 1];
     // 数値: カッティングリストの欄に記録された文字の形をそのまま使い、寸法線の外側の中央に置く
     let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity;
-    for (const ch of row.lenGlyphs) for (const tr of ch) for (const q of tr) { if (q[0] < gx0) gx0 = q[0]; if (q[0] > gx1) gx1 = q[0]; if (q[1] < gy0) gy0 = q[1]; if (q[1] > gy1) gy1 = q[1]; }
+    for (const ch of txtGlyphs) for (const tr of ch) for (const q of tr) { if (q[0] < gx0) gx0 = q[0]; if (q[0] > gx1) gx1 = q[0]; if (q[1] < gy0) gy0 = q[1]; if (q[1] > gy1) gy1 = q[1]; }
     const k = (gy1 - gy0) > 0 ? TXT_H / (gy1 - gy0) : 0;
     const mid = cutVScale(cutVAdd(d0, d1), 0.5);
     const tOrigin = cutVAdd(mid, cutVScale(od, TXT_GAP));
     const gcx = (gx0 + gx1) / 2;
     if (k > 0) {
-      for (const ch of row.lenGlyphs) {
+      for (const ch of txtGlyphs) {
         for (const tr of ch) tris.push(tr.map((q) => cutVAdd(cutVAdd(tOrigin, cutVScale(ax, (q[0] - gcx) * k)), cutVScale(od, (q[1] - gy0) * k))));
         counts.push(ch.length);
       }
@@ -43645,9 +43680,9 @@ pmi._lineFarPoint = null;
     const r3 = (v) => v.map((x) => Math.round(x * 1000) / 1000);
     return {
       id: 'cut:' + occ + ':' + p.leaf + ':' + variant,
-      name: '距離 カッティングリスト ID' + row.id + ' 長さ(' + row.len + ')',
+      name: '距離 カッティングリスト ID' + row.id + ' モデルの長さ(' + mstr + ') 切断長(' + row.len + ')',
       category: 'dimension',
-      value: row.len,
+      value: valText,
       _semanticDef: null, _semanticInfo: null, weldSize: null, weldSizeSource: null, weldSym: null,
       noteShape: null, noteOutlinePoints: null, noteOutlineLocal2D: null,
       anchor: r3(anchor),
