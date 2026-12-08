@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v875</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v876</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36222,10 +36222,14 @@ pmi._lineFarPoint = null;
   // v821: 「長さに関わる指示(寸法)がほかのモデルを貫通しないように」。寸法線(と寸法補助線)が3次元でモデルの中を通る寸法は、
   //  寸法線ごと寸法補助線の向き(モデルから離れる側)へ平行にずらし、モデルにぶつからない一番近い位置に置く(向きによらず同じ位置)。
   //  寸法補助線は、測っている部品からずらした寸法線まで引く。ずらしてもぶつかる寸法はそのまま(その角度では画面の判定で隠す)
+  // v876: 寸法をずらす位置を決め直すきっかけ(向き・大きさ・選んでいる部分・画面の大きさ)
+  function dodgeKey() { try { return [sceneRotation.x, sceneRotation.y, sceneRotation.z, sceneRotation.w, sceneScale, sceneTranslation.x, sceneTranslation.y, occSelected, cvRect().width, cvRect().height].map((v) => (+v).toPrecision(6)).join(','); } catch (e) { return ''; } }
   function saDimShiftOf(pmi) {
     const p = dimPenShift(pmi), s = (showAllAtOnce && pmi && pmi._saShift) ? pmi._saShift : null, u = userDimShiftOf(pmi);
     let r = p && s ? [p[0] + s[0], p[1] + s[1], p[2] + s[2]] : (p || s);
     if (u) r = r ? [r[0] + u[0], r[1] + u[1], r[2] + u[2]] : u;
+    const vsh = (!showAllAtOnce && occSelected >= 0 && pmi && pmi._viewShift) ? pmi._viewShift : null; // v876: 選んでいるとき、ほかのモデルにかからない所へずらした分
+    if (vsh) r = r ? [r[0] + vsh[0], r[1] + vsh[1], r[2] + vsh[2]] : vsh;
     return r;
   }
   // v858: 「寸法の位置を自分で調節したい」。選んだ寸法の数値をドラッグしたとき、寸法線と直角の向き(寸法補助線の向き)の動きは
@@ -38421,7 +38425,8 @@ pmi._lineFarPoint = null;
           const segs = pmi._segVisible;
           const allSegHidden = Array.isArray(segs) && segs.length > 0 && segs.every((v) => !v);
           // v491: 寸法補助線が描けない向きでは、寸法線・寸法値・矢印もまとめて消す
-          const jisG = (pmi._dimArrowLinePoints && pmi._dimArrowLinePoints.length === 2) ? jisDimScreenGeometry(mvp, pmi) : { skip: true };
+          if (pmi._viewShift && pmi._vsKey !== dodgeKey() && !isUserViewMoving(performance.now())) pmi._viewShift = null; // v876: 向きが変わったら、ずらす位置を決め直す(まずずらさない位置で調べる)
+          let jisG = (pmi._dimArrowLinePoints && pmi._dimArrowLinePoints.length === 2) ? jisDimScreenGeometry(mvp, pmi) : { skip: true };
           // v819: 「寸法線がモデルを貫通している」(40A-薬液供給管の寸法の線が80A-汚水供給管の上にかかるなど)。寸法線が画面上で
           //  モデル(ほかのサブアセンブリを含む)の上を通る向きでは、その角度だけ寸法をまとめて出さない(照合番号と重なる寸法と同じ考え方)。
           //  一斉表示・部品を選んでいるときは寸法を全部出すので対象外(一斉表示では寸法ごと外側へずらす)。直径の寸法は線が形の上を通るのが普通なので対象外
@@ -38429,19 +38434,67 @@ pmi._lineFarPoint = null;
           // v821: 一斉表示・サブアセンブリや部品を選んでいるとき(周りを薄く)も、ほかのモデルの上を通る寸法は出さない。
           //  通常の表示では、これまでどおりモデル(自分のモデルも含む)の上を通る寸法線も出さない
           const allMode = showAllAtOnce || occLeafAll() || occSelected >= 0;
+          // v876: ほかのモデルの上を通るかの判定を関数にした(ずらした位置でも同じ判定をするため)
+          const overTest = (G, prevOver) => {
+            const cov = getScreenCover(mvp, true); let ov = false;
+            if (cov && G.exts) for (const ex of G.exts) if (dimExtCrossesOther(mvp, ex)) { ov = true; break; } // v820: 寸法補助線が、測っている部品に届く前にほかのモデルを横切るとき
+            if (cov && !ov && Math.hypot(G.b.x - G.a.x, G.b.y - G.a.y) > 8) {
+              let own = -2; for (const ex of (G.exts || [])) { const o = leafOfPoint3(ex.f3); if (o >= 0) { own = o; break; } }
+              let on = 0, onOther = 0; const N = 24;
+              for (let i = 1; i < N; i++) { const t = i / N, x = G.a.x + (G.b.x - G.a.x) * t, y = G.a.y + (G.b.y - G.a.y) * t; if (cov.atFine(x, y)) { on++; if (own >= 0 && cov.leafAt) { const lf = cov.leafAt(x, y); if (lf >= 0 && !sameTopAsm(lf, own)) onOther++; } } }
+              const fr = (allMode ? onOther : on) / (N - 1); // v823: 一斉表示・選択中は、ほかのモデルの上を通る寸法だけ出さない(v821と同じ)
+              ov = prevOver ? fr > 0.06 : fr > 0.18; // 境目で出たり消えたりしないよう、緩衝地帯を設ける
+            }
+            return ov;
+          };
+          const dodgeOn = !showAllAtOnce && occSelected >= 0;
+          if (!dodgeOn) pmi._viewShift = null;
           if (jisG && !jisG.skip && jisG.a && jisG.b && pmi._cutLeaf == null && !/diameter|radius/.test((() => { try { return classifyDimensionSubtype(dimSubtypeName(pmi)).key || ''; } catch (e) { return ''; } })())) {
-            if (isUserViewMoving(performance.now()) && pmi._dimOverPrev != null) overModel = pmi._dimOverPrev; // 回している間は変えない
+            if (isUserViewMoving(performance.now()) && pmi._dimOverPrev != null) overModel = pmi._dimOverPrev; // 回している間は変えない(ずらした位置も変えない)
+            else if (dodgeOn && pmi._vsKey === dodgeKey() && pmi._dimOverPrev != null) overModel = pmi._dimOverPrev; // 同じ向きでは決め直さない
             else {
               try {
-                const cov = getScreenCover(mvp, true);
-                if (cov && jisG.exts) for (const ex of jisG.exts) if (dimExtCrossesOther(mvp, ex)) { overModel = true; break; } // v820: 寸法補助線が、測っている部品に届く前にほかのモデルを横切るとき
-                if (cov && !overModel && Math.hypot(jisG.b.x - jisG.a.x, jisG.b.y - jisG.a.y) > 8) {
-                  let own = -2; for (const ex of (jisG.exts || [])) { const o = leafOfPoint3(ex.f3); if (o >= 0) { own = o; break; } }
-                  let on = 0, onOther = 0; const N = 24;
-                  for (let i = 1; i < N; i++) { const t = i / N, x = jisG.a.x + (jisG.b.x - jisG.a.x) * t, y = jisG.a.y + (jisG.b.y - jisG.a.y) * t; if (cov.atFine(x, y)) { on++; if (own >= 0 && cov.leafAt) { const lf = cov.leafAt(x, y); if (lf >= 0 && !sameTopAsm(lf, own)) onOther++; } } }
-                  const fr = (allMode ? onOther : on) / (N - 1); // v823: 一斉表示・選択中は、ほかのモデルの上を通る寸法だけ出さない(v821と同じ)
-                  overModel = pmi._dimOverPrev ? fr > 0.06 : fr > 0.18; // 境目で出たり消えたりしないよう、緩衝地帯を設ける
-                }
+                // v876: 「40A-雑用水管-3の長さ(1188.7)が出ない」。サブアセンブリ・部品を選んでいるときは、寸法線がほかのモデルの上を通る向きでも
+                //  すぐに消さず、寸法線ごと寸法補助線の向き(寸法を出している側・その反対側)へ平行にずらして、ほかのモデルにかからない一番近い位置に出す。
+                //  かからない位置が無いときだけ、これまでどおりその向きでは出さない。回している間は位置を変えず、止めたときに決め直す
+                if (dodgeOn) {
+                  const keep = pmi._viewShift || null;
+                  pmi._viewShift = null;
+                  let G0 = jisDimScreenGeometry(mvp, pmi);
+                  let ov0 = (G0 && !G0.skip && G0.a && G0.b) ? overTest(G0, !!pmi._dimOverPrev && !keep) : true;
+                  if (!ov0) { jisG = G0; overModel = false; }
+                  else {
+                    const e = dimExtDir3(pmi); let found = null;
+                    if (e) {
+                      const step = Math.max(10, (pmi._dimArrowLinePoints ? Math.hypot(...v3.sub(pmi._dimArrowLinePoints[1], pmi._dimArrowLinePoints[0])) : 100) * 0.04);
+                      // 寸法補助線の向き(e)だけでなく、寸法線と寸法補助線の両方に直角な向き(e2)にもずらしてみる(寸法補助線は寸法線と直角のまま)
+                      let e2 = null; try { const P = pmi._dimArrowLinePoints; const d = v3.norm(v3.sub(P[1], P[0])); const c = v3.cross(d, e); if (Math.hypot(c[0], c[1], c[2]) > 0.5) e2 = v3.norm(c); } catch (e3) { e2 = null; }
+                      const cands = []; for (let k = 1; k <= 24; k++) { cands.push([e, k * step], [e, -k * step]); if (e2) cands.push([e2, k * step], [e2, -k * step]); }
+                      if (keep) cands.unshift(null); // 前に決めた位置をまず試す(なるべく動かさない)
+                      const vp0 = pmi._visPrev; pmi._visPrev = false; // ずらした位置は、出ていなかった寸法と同じきびしさで調べる(次のコマで消えないように)
+                      for (const k of cands) {
+                        const v = k == null ? keep : [k[0][0] * k[1], k[0][1] * k[1], k[0][2] * k[1]];
+                        pmi._viewShift = v;
+                        const G = jisDimScreenGeometry(mvp, pmi);
+                        if (!G || G.skip || !G.a || !G.b) continue;
+                        if (overTest(G, false)) continue;
+                        // 寸法値を置く寸法線の真ん中あたりが、選んでいる部分(モデル)の上に乗らないこと(数値がモデルに重なると、あとで消されるため)
+                        let txtOn = false;
+                        try {
+                          const cov = getScreenCover(mvp, true), mx = (G.a.x + G.b.x) / 2, my = (G.a.y + G.b.y) / 2, L2 = Math.hypot(G.b.x - G.a.x, G.b.y - G.a.y) || 1;
+                          const ux = (G.b.x - G.a.x) / L2, uy = (G.b.y - G.a.y) / L2;
+                          if (cov) for (const t of [-20, -10, 0, 10, 20]) for (const n of [-5, 0, 5]) { const x = mx + ux * t - uy * n, y = my + uy * t + ux * n; if (cov.atFine(x, y)) { const lf = cov.leafAt ? cov.leafAt(x, y) : -1; if (lf >= 0 && isOccWithin(lf, occSelected)) { txtOn = true; break; } } if (txtOn) { /* */ } }
+                        } catch (e2) { txtOn = false; }
+                        if (txtOn) continue;
+                        found = { v, G }; break;
+                      }
+                      pmi._visPrev = vp0;
+                    }
+                    if (found) { pmi._viewShift = found.v; jisG = found.G; overModel = false; }
+                    else { pmi._viewShift = null; jisG = G0; overModel = true; }
+                  }
+                  pmi._vsKey = dodgeKey();
+                } else overModel = overTest(jisG, !!pmi._dimOverPrev);
               } catch (e) { overModel = !!pmi._dimOverPrev; }
               pmi._dimOverPrev = overModel;
             }
