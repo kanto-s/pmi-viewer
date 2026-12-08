@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v877</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v878</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36540,7 +36540,10 @@ pmi._lineFarPoint = null;
       } catch (e) { /* そのまま */ }
     }, 150);
   }
+  // v878: 「寸法の長さ・角度は自動では一切変えない」。見る向きで決まる重なりを見て寸法線ごとずらす処理(v817)はやめる
+  const SA_DIM_NUDGE_ON = false;
   function saDimNudgeOverlaps(mvp) {
+    if (!SA_DIM_NUDGE_ON) { if (pmiList && pmiList.some((p) => p && (p._saShift || p._saNudge))) for (const p of pmiList) if (p) { p._saShift = null; p._saE = null; p._saNudge = 0; } return; }
     const tg = window.__saToggleT || 0;
     const st = window.__dimNudge || (window.__dimNudge = { tg: -1, t: 0, n: 0 });
     if (!showAllAtOnce || st.tg !== tg) {
@@ -37088,9 +37091,9 @@ pmi._lineFarPoint = null;
       //  矢印の先は寸法補助線に当てる。狭い寸法は外側から内側へ向けて当てる
       { const ux = g.b.x - g.a.x, uy = g.b.y - g.a.y, ul = Math.hypot(ux, uy);
         if (ul > 1) {
-          const vx = ux / ul, vy = uy / ul, AL = Math.min(9, Math.max(5, ul * 0.3)), AW = AL * 0.29;
+          const vx = ux / ul, vy = uy / ul, AL = pmi._narrow ? Math.min(9, Math.max(5, ul * 0.3)) : Math.min(9, Math.max(1.5, ul * 0.3)), AW = AL * 0.29; // v878: 矢印の向き(内側・外側)は見る向きで変えない
           const arrow = (tip, dx, dy) => { const bx = tip.x + dx * AL, by = tip.y + dy * AL; out.push('<polygon class="jis-leader-arrow"' + curOp + ' points="' + tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + ' ' + (bx - dy * AW).toFixed(1) + ',' + (by + dx * AW).toFixed(1) + ' ' + (bx + dy * AW).toFixed(1) + ',' + (by - dx * AW).toFixed(1) + '"/>'); };
-          if (pmi._narrow || ul < 2 * AL + 2) { arrow(g.a, -vx, -vy); arrow(g.b, vx, vy); } else { arrow(g.a, vx, vy); arrow(g.b, -vx, -vy); }
+          if (pmi._narrow) { arrow(g.a, -vx, -vy); arrow(g.b, vx, vy); } else { arrow(g.a, vx, vy); arrow(g.b, -vx, -vy); }
           pmi._jisArrows = true;
         } }
       // v757: 矢印を外側から当てる狭い寸法は、矢印の長さ(画面上)の分だけ寸法線を外へ延ばす(JIS B 0001)
@@ -38414,7 +38417,7 @@ pmi._lineFarPoint = null;
         }
         // v877: 「全部の向きで(40A-雑用水管-3の長さを)出して」。サブアセンブリ・部品を選んでいるときは、長さの寸法(直径・半径以外)の面を
         //  真横から見る向きでも、ここでは消さない(下で、寸法線ごと別の向きの面へずらして、読める向きに出す)
-        if (diamHide && pmi.category === 'dimension' && !showAllAtOnce && occSelected >= 0 && !/diameter|radius/.test((() => { try { return classifyDimensionSubtype(dimSubtypeName(pmi)).key || ''; } catch (e) { return ''; } })())) diamHide = false;
+        if (false && diamHide && pmi.category === 'dimension' && !showAllAtOnce && occSelected >= 0 && !/diameter|radius/.test((() => { try { return classifyDimensionSubtype(dimSubtypeName(pmi)).key || ''; } catch (e) { return ''; } })())) diamHide = false;
         pmi._diamHideRealGraphic = diamHide;
         // v385: 「回転させたときに寸法値や寸法補助線は消えるのに、端末記号
         // (矢印)が消えずに残る」との指摘を受けた。寸法の各部分で非表示の
@@ -38450,7 +38453,9 @@ pmi._lineFarPoint = null;
             }
             return ov;
           };
-          const dodgeOn = !showAllAtOnce && occSelected >= 0;
+          // v878: 「寸法の長さ・角度は自動では一切変えない」。見る向きに合わせて寸法線ごとずらす処理(v876・v877)はやめる
+          //  (ほかのモデルにかかる向きでは、ずらさずにその向きだけ出さない)
+          const dodgeOn = false;
           if (!dodgeOn) { pmi._viewShift = null; pmi._viewE = null; pmi._vsPlaced = false; }
           if (((jisG && !jisG.skip && jisG.a && jisG.b) || (dodgeOn && pmi._dimArrowLinePoints && pmi._dimArrowLinePoints.length === 2 && !(jisG && jisG.skip))) && pmi._cutLeaf == null && !/diameter|radius/.test((() => { try { return classifyDimensionSubtype(dimSubtypeName(pmi)).key || ''; } catch (e) { return ''; } })())) {
             if (isUserViewMoving(performance.now()) && pmi._dimOverPrev != null) overModel = pmi._dimOverPrev; // 回している間は変えない(ずらした位置も変えない)
@@ -41014,7 +41019,8 @@ pmi._lineFarPoint = null;
                     }
                   }
                 }
-                if (DIM_NEVER_SHIFT && rawLineLen > 1e-6) {
+                // v878: 「数値に合わせて寸法線を延ばす処理は不要」。寸法線の長さは見る向き・数値の幅で変えない
+                if (false && DIM_NEVER_SHIFT && rawLineLen > 1e-6) {
                   const lo = tIn - aH, hi = tIn + aH, EXT_PAD = 3;
                   if (lo < -1) dimExtSegs.push({ x1: p0.x, y1: p0.y, x2: p0.x + lx * (lo - EXT_PAD), y2: p0.y + ly * (lo - EXT_PAD), sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi });
                   if (hi > rawLineLen + 1) dimExtSegs.push({ x1: p1.x, y1: p1.y, x2: p0.x + lx * (hi + EXT_PAD), y2: p0.y + ly * (hi + EXT_PAD), sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi });
@@ -42653,30 +42659,20 @@ pmi._lineFarPoint = null;
   }
   // 2通りの面のうち、今の見る向きで面が正面に近い方だけを出す(切り替えの境目で行ったり来たりしないよう少し余裕を持たせる)
   const cutVariantPick = new Map(); // 配管 -> 'a' | 'b'
-  let cutViewKey = '', cutViewDir = null, cutPairList = null, cutPairLen = -1, cutPair = new Map();
+  // v878: 「寸法の長さ・角度は自動では一切変えない」。見る向きに合わせて寸法の面を2通りから切り替える(寸法補助線の向きが変わる)のをやめ、
+  //  いつも1つ目の面(サブアセンブリの外へ向かう面)に出す。その面を真横から見る向き・配管を軸の向きから見る向きでは出さない(位置は変えない)
+  let cutViewKey = '', cutViewDir = null;
   function cutDimVariantShown(pmi) {
     if (pmi._cutSingle) return true; // v708: 元の寸法と同じ面に1つだけ置いたもの
+    if (pmi._cutVariant !== 'a') return false;
     const k = sceneRotation.x.toFixed(4) + ',' + sceneRotation.y.toFixed(4) + ',' + sceneRotation.z.toFixed(4) + ',' + sceneRotation.w.toFixed(4);
     if (k !== cutViewKey || !cutViewDir) { cutViewKey = k; cutViewDir = rotateVecByQuat({ x: VIEW_DIR[0], y: VIEW_DIR[1], z: VIEW_DIR[2] }, quatConjugate(sceneRotation)); }
     const v = cutViewDir;
-    // 配管を軸の向きから見ているとき(長さが見えない向き)は出さない
     if (pmi._cutAxis && Math.abs(pmi._cutAxis[0] * v.x + pmi._cutAxis[1] * v.y + pmi._cutAxis[2] * v.z) > 0.9) return false;
-    const face = (q) => q && q._cutPlaneN ? Math.abs(q._cutPlaneN[0] * v.x + q._cutPlaneN[1] * v.y + q._cutPlaneN[2] * v.z) : 0;
-    if (cutPairList !== pmiList || cutPairLen !== pmiList.length) {
-      cutPairList = pmiList; cutPairLen = pmiList.length; cutPair = new Map();
-      const byLeaf = new Map();
-      for (const q of pmiList) if (q._cutLeaf != null) { const o = byLeaf.get(q._cutLeaf); if (o) { cutPair.set(q, o); cutPair.set(o, q); } else byLeaf.set(q._cutLeaf, q); }
-    }
-    const other = cutPair.get(pmi) || null;
-    if (!other) return true;
-    const cur = cutVariantPick.get(pmi._cutLeaf);
-    const me = face(pmi), them = face(other);
-    let pick;
-    if (cur === pmi._cutVariant) pick = them > me + 0.15 ? other._cutVariant : pmi._cutVariant;
-    else if (cur === other._cutVariant) pick = me > them + 0.15 ? pmi._cutVariant : other._cutVariant;
-    else pick = me >= them ? pmi._cutVariant : other._cutVariant;
-    cutVariantPick.set(pmi._cutLeaf, pick);
-    return pick === pmi._cutVariant;
+    const f = pmi._cutPlaneN ? Math.abs(pmi._cutPlaneN[0] * v.x + pmi._cutPlaneN[1] * v.y + pmi._cutPlaneN[2] * v.z) : 1;
+    const shown = pmi._cutFaceShown !== false ? f >= 0.2 : f >= 0.28; // 境目で出たり消えたりしないよう緩衝地帯を設ける
+    pmi._cutFaceShown = shown;
+    return shown;
   }
   let cutDimTxtH = 0;
   const cutLeafMismatch = new Map(); // v842: 配管(部品) -> カッティングリストのIDと、注記<n>・配管の名前が食い違うときの説明
