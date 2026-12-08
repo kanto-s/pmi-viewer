@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v871</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v872</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -42697,6 +42697,7 @@ pmi._lineFarPoint = null;
     // カッティングリストの ID n の行をその配管に対応づける(注記の無い ID は、配管の名前「ID00n」で対応づける。
     // それでも決まらない行だけ、従来どおり長さの近さで対応づける)
     const preRow = new Map(); // 行 -> 配管(pipesの番号)
+    const cutLenByNote = new Set(); // v872: 長さが合わないが、注記<n>で決めた行
     let noteNumsOfPipe = new Map(); // v842: 配管 -> その配管を指す注記<n>の番号
     try {
       const rowById = new Map(); rows.forEach((r, ri) => { const k = parseInt(r.id, 10); if (k >= 1 && !rowById.has(k)) rowById.set(k, ri); });
@@ -42712,7 +42713,12 @@ pmi._lineFarPoint = null;
         const tf = q.trisFull, cnt = q.trisFullCounts;
         if (!tf || !cnt || !q.annotationPlane) continue;
         if ((q.lines || []).length > 3) continue; // 枠で囲んだ照合番号(部品表の番号)は除く
-        const nn = v3.norm(q.annotationPlane.normal), xD = v3.norm(q.annotationPlane.xDir), uD = v3.norm(v3.cross(nn, xD));
+        let nn = v3.norm(q.annotationPlane.normal), xD = v3.norm(q.annotationPlane.xDir);
+        // v872: 「注記<1>を付けたのにカッティングリストが出ない」(40A 薬液供給管 3-3)。番号の文字が注記面(annotationPlane)とは
+        //  違う向きの面に描かれている注記があり、注記面に写すと文字がつぶれて番号を読めず、注記からの対応づけが1つもできていなかった。
+        //  画面に番号を描くときと同じ「文字の面」(noteFrameCache)があれば、その面で読む
+        try { if (!noteFrameCache || !noteFrameCache.has(q.id)) buildNoteFrames(); const fr = noteFrameCache && noteFrameCache.get(q.id); if (fr) { nn = fr.n; xD = fr.xDir; } } catch (e) { /* 注記面で読む */ }
+        const uD = v3.norm(v3.cross(nn, xD));
         const P2 = (p) => [v3.dot(p, xD), v3.dot(p, uD)];
         const chars = []; let k = 0;
         for (const c of cnt) { chars.push(tf.slice(k, k + c).map((tr) => tr.map(P2))); k += c; }
@@ -42737,10 +42743,14 @@ pmi._lineFarPoint = null;
         byPipe.get(pi).add(num);
       }
       const usedP = new Set();
+      // v872: カッティングリストに同じIDが2回出てくることがある(25Aと40Aでそれぞれ1から番号を振ったリスト。40A 薬液供給管 3-3 の ID 1)。
+      //  同じIDの行の中から、長さが合う行を選ぶ
+      const rowsOfId = new Map(); rows.forEach((r, ri) => { const k = parseInt(r.id, 10); if (k >= 1) { if (!rowsOfId.has(k)) rowsOfId.set(k, []); rowsOfId.get(k).push(ri); } });
+      const lenGap = (ri, pi) => Math.abs(parseFloat(rows[ri].len) - pipes[pi].len);
       for (const [pi, set] of byPipe) {
         if (set.size !== 1) continue; // 同じ配管に違う番号が付いているときは使わない
-        const ri = rowById.get([...set][0]);
-        if (preRow.has(ri) || !lenOK(ri, pi)) continue;
+        const ri = (rowsOfId.get([...set][0]) || []).filter((r) => !preRow.has(r) && lenOK(r, pi)).sort((a, b) => lenGap(a, pi) - lenGap(b, pi))[0];
+        if (ri == null) continue;
         preRow.set(ri, pi); usedP.add(pi);
       }
       // 注記で決まらない行は、配管の名前(ID00n)で
@@ -42748,8 +42758,8 @@ pmi._lineFarPoint = null;
         if (usedP.has(pi)) return;
         const m = /^ID0*(\d+)/i.exec(occDisplayName(occNodes[p.leaf]) || '');
         if (!m) return;
-        const ri = rowById.get(parseInt(m[1], 10));
-        if (ri == null || preRow.has(ri) || !lenOK(ri, pi)) return;
+        const ri = (rowsOfId.get(parseInt(m[1], 10)) || []).filter((r) => !preRow.has(r) && lenOK(r, pi)).sort((a, b) => lenGap(a, pi) - lenGap(b, pi))[0]; // v872
+        if (ri == null) return;
         preRow.set(ri, pi); usedP.add(pi);
       });
     } catch (e) { console.warn('注記からのカッティングリストの対応づけに失敗しました', e); preRow.clear(); }
@@ -42788,6 +42798,19 @@ pmi._lineFarPoint = null;
     }
     yield 0;
     for (const [ri, pi] of preRow) assign[ri] = pi; // v704: 注記・名前で決まったもの
+    // v872: 「注記<1>を付けたのにカッティングリストが出ない」(40A 薬液供給管 3-3 の ID001-6)。注記<n>ではっきり指しているのに、長さが合わず
+    //  どの行にも決まらなかった配管は、その番号の行が最後までどの配管にも使われていなければ、その行にする(CADの配管の長さとカッティングリストの
+    //  長さの食い違いは、行の表示に書き添える。長さの合うほかの配管が使う行は取らない)
+    try {
+      const usedPi = new Set(assign.filter((x) => x >= 0));
+      for (const [pi, set] of noteNumsOfPipe) {
+        if (set.size !== 1 || usedPi.has(pi)) continue;
+        const id = [...set][0];
+        const ri = rows.map((r, i) => i).filter((i) => parseInt(rows[i].id, 10) === id && !(assign[i] >= 0)).sort((a, b) => Math.abs(parseFloat(rows[a].len) - pipes[pi].len) - Math.abs(parseFloat(rows[b].len) - pipes[pi].len))[0];
+        if (ri == null) continue;
+        assign[ri] = pi; usedPi.add(pi); cutLenByNote.add(ri);
+      }
+    } catch (e) { /* そのまま */ }
     // v842: 「選んだ配管とカッティングリストの行が合わない」。CADの注記<n>・配管の名前(ID00n)・長さが食い違う配管は、
     //  どれを元にその行にしたかを、強調した行の表示に書き添える(例: 注記<2>が長さ75mmの配管「ID001」を指している)
     try {
@@ -42797,11 +42820,12 @@ pmi._lineFarPoint = null;
         const nm = occDisplayName(occNodes[p.leaf]) || '', mm = /^ID0*(\d+)/i.exec(nm), nameId = mm ? parseInt(mm[1], 10) : null;
         const ns = [...(noteNumsOfPipe.get(pi) || [])].filter((n) => n !== id);
         const parts = [];
+        if (cutLenByNote.has(ri)) parts.push('配管の長さ(モデル' + Math.round(p.len) + 'mm)とカッティングリストの長さ(' + rows[ri].len + 'mm)が合いません'); // v872
         if (ns.length) parts.push('この配管を指す注記は' + ns.map((n) => '<' + n + '>').join('') + 'です');
         if (nameId != null && nameId !== id) parts.push('配管の名前は「' + nm + '」です');
         if (!parts.length) continue;
         const why = (noteNumsOfPipe.get(pi) || new Set()).has(id) ? '注記<' + id + '>' : (nameId === id ? '配管の名前' : '長さ');
-        cutLeafMismatch.set(p.leaf, 'CADのデータが食い違っています: ' + parts.join('。') + '。長さ(モデル' + Math.round(p.len) + 'mm・リスト' + rows[ri].len + 'mm)と' + why + 'から ID ' + id + ' の行にしています');
+        cutLeafMismatch.set(p.leaf, 'CADのデータが食い違っています: ' + parts.join('。') + '。' + (cutLenByNote.has(ri) ? why : '長さ(モデル' + Math.round(p.len) + 'mm・リスト' + rows[ri].len + 'mm)と' + why) + 'から ID ' + id + ' の行にしています'); // v872: 長さが合わない行は、長さを2回書かない
       }
     } catch (e) { /* 書き添えない */ }
     // サブアセンブリ全体の中心(寸法を外側へ出す向きを決める)
