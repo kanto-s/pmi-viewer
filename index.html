@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v882</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v883</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -22006,9 +22006,16 @@ pmi._lineFarPoint = null;
   }
 
   let lastRenderJsMs = 0;
+  // v883: 「もっと回転を速く」。回している間だけ、モデルを描く細かさ(画素数)を下げて描く(止めた瞬間に元の細かさで描き直す)。
+  //  高解像度の画面では1画素の大きさまで、さらに1コマに時間がかかるとき(約24ms超)は、その回転の間だけ7割の細かさにする
+  let rotLowRes = false;
   function resizeCanvasToDisplaySize() {
     updateRibbonHeightVar();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dprFull = Math.min(window.devicePixelRatio || 1, 2);
+    const movingR = isUserViewMoving(performance.now());
+    if (!movingR) rotLowRes = false;
+    else if (!rotLowRes && pmiFrameGapMs > 24) rotLowRes = true;
+    const dpr = movingR ? Math.min(dprFull, 1) * (rotLowRes ? 0.7 : 1) : dprFull;
     const w = Math.round(canvas.clientWidth * dpr);
     const h = Math.round(canvas.clientHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) {
@@ -38460,7 +38467,9 @@ pmi._lineFarPoint = null;
       updateDimThinning(mvp);
       // v581: STEPの元図形のまま描く溶接記号が、画面上でモデルに重なる(貫通して見える)ときは表示しない。
       // 指示線と矢の先(モデルを指す部分)は数えない。境目でちらつかないよう、消すときと戻すときの割合を変える。
-      try {
+      // v883: 「もっと回転を速く」。回している間は、この判定(モデル全体を描き直して画面の写りを読み取る重い処理)をせず、
+      //  回し始めたときの判定のまま表示する(止めた瞬間に判定し直す)
+      if (!isUserViewMoving(performance.now())) try {
         const cov = getScreenCover(mvp);
         if (cov) {
           for (const pmi of pmiList) {
