@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v886</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v887</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -35878,6 +35878,7 @@ pmi._lineFarPoint = null;
   function setHoverDim(id) {
     if (id === hoverDimId) return;
     hoverDimId = id; updateHoverNear();
+    markRenderActive(300); // v887: 拡大する寸法値が変わったときだけ描き直す
   }
   function findNearestDimension(clientX, clientY, radiusPx) {
     let bestId = null, bestD = radiusPx || DIM_HOVER_RADIUS_PX;
@@ -35903,11 +35904,15 @@ pmi._lineFarPoint = null;
     }
     return bestId;
   }
+  // v887: マウスの動きごとに全部の寸法値の位置を測り直していたのを、1コマに1回までにする
+  let hoverDimRaf = 0, hoverDimXY = null;
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'mouse' || e.buttons) return;
-    setHoverDim(findNearestDimension(e.clientX, e.clientY));
+    hoverDimXY = [e.clientX, e.clientY];
+    if (hoverDimRaf) return;
+    hoverDimRaf = requestAnimationFrame(() => { hoverDimRaf = 0; const p = hoverDimXY; if (p) setHoverDim(findNearestDimension(p[0], p[1])); });
   });
-  document.addEventListener('pointerleave', () => { hoverDimId = null; });
+  document.addEventListener('pointerleave', () => { if (hoverDimId != null) { hoverDimId = null; markRenderActive(300); } });
   window.addEventListener('blur', () => { hoverDimId = null; });
   // v381: 「スマホやタブレットでも同じような機能を」との要望。タッチ端末には
   // ポインタを近づける操作が無く、1本指のドラッグはモデルの回転に使って
@@ -36379,7 +36384,10 @@ pmi._lineFarPoint = null;
   }
   ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click',
     'touchstart', 'touchmove', 'touchend', 'resize', 'orientationchange', 'drop', 'focus', 'visibilitychange', 'pageshow'].forEach((ev) => {
-    window.addEventListener(ev, () => markRenderActive(), { capture: true, passive: true });
+    // v887: 「余計な計算をしているならやめて」。ボタンを押さずにマウスを動かしただけ(画面の上を通っただけ)のときは、
+    //  モデルと注記・寸法の描き直しをしない(描き直しが要るのは、近くの寸法値を拡大するとき=setHoverDim だけ)。
+    //  これまではマウスを少し動かすたびに、モデル全体と注記の置き場所の計算を毎回やり直していた
+    window.addEventListener(ev, (e) => { if (ev === 'pointermove' && e && e.pointerType === 'mouse' && !e.buttons) return; markRenderActive(); }, { capture: true, passive: true });
   });
   document.addEventListener('visibilitychange', () => markRenderActive(), { passive: true });
   markRenderActive(3000);
