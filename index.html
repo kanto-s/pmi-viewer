@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v881</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v882</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -8995,7 +8995,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   function isUserViewMoving(now) {
     if (!(lastUserViewInputAt > lastUserViewReleaseAt)) return false;
     if (now - lastUserViewInputAt < viewStillMs()) return true;
-    if (pmiPointerHeld && now - lastUserViewInputAt < Math.max(HELD_STILL_MS, pmiFrameGapMs * 4)) return true; // v880: 1コマが遅い端末(iPadなど)でも、押したまま回している間を「止めた」と取り違えて置き直さない(振動の原因) // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた)
+    if (pmiPointerHeld && now - lastUserViewInputAt < HELD_STILL_MS) return true; // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた) / v882: v880の「1コマの間隔に合わせて延ばす」はやめた(止めてからPMIが置き直されるまでが遅くなるため) // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた)
     return pmiPointerHeld && lastUserViewInputAt >= pmiPrevRenderStartAt && now - lastUserViewInputAt < 1500;
   }
   let lastDeclutterStateKey = null; // v177: 重なり回避の再計算スロットル用(render()参照)
@@ -17397,10 +17397,12 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const apply = () => { sceneRotation = quatNormalize(v.r); sceneScale = v.s; sceneTranslation = { x: v.t.x, y: v.t.y, z: v.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; window.__saReframe = false; } lastOcclusionRotation = null; lastDeclutterStateKey = null; markRenderActive(800); };
     try {
       const wantShowAll = v.showAll != null ? !!v.showAll : !!showAllAtOnce;
-      // 1) 一斉表示中なら、いったん止める(並べ直しと部分の選び直しが重ならないように)
-      if (showAllAtOnce) { try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ } }
       // 2) 保存したときに選んでいた部分(サブアセンブリ・部品)を選ぶ
       const k = savedViewOccIndex(v);
+      // 1) 一斉表示中で、選ぶ部分・種類・一斉表示のどれかが変わるときだけ、いったん止める(並べ直しと部分の選び直しが重ならないように)
+      //  v882: 毎回止めて付け直していたため、並べ直しが何度も走って重かった
+      const sameCats = !v.cats || ['dimension', 'note', 'weld'].every((c) => !!v.cats[c] === visibleCategories.has(c));
+      if (showAllAtOnce && !(wantShowAll && sameCats && k === occSelected)) { try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ } }
       if (v.occ != null && v.occ >= 0 && k < 0) showToast('保存したときに選んでいた部分(' + (v.occName || '') + ')が見つかりません。画角とPMIの表示だけ戻します', true);
       if (k >= 0) { if (occSelected !== k) selectOccurrence(k); }
       else if (occSelected >= 0) selectOccurrence(-1);
@@ -17416,8 +17418,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       // 4) 一斉表示
       if (wantShowAll && !showAllAtOnce) {
         apply();
+        // v882: 一斉表示で出す種類を先に決めてから一斉表示にする(付けたあとに種類を切り替えると、並べ直しがもう一度走って重かった)
+        if (v.cats) window.__saMode = { dimension: !!v.cats.dimension, note: !!v.cats.note, weld: !!v.cats.weld };
         try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ }
-        if (v.cats) { try { saApplyMode(v.cats, true); } catch (e) { /* そのまま */ } }
       }
       // 5) 画角。選び直し・一斉表示の「画面に合わせる」が終わったあとにも合わせ直す
       apply();
