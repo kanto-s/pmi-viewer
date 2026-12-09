@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v880</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v881</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17328,7 +17328,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     try { const el = document.getElementById('savedViewPicker'); if (el) el.dataset.closedFor = ''; savedViewPickerClosed = false; renderSavedViewPicker(false); } catch (e) { /* そのまま */ }
   }
   function currentViewRecord() {
-    return { r: { ...sceneRotation }, s: sceneScale, t: { ...sceneTranslation }, occ: occSelected, occProduct: occSelected >= 0 && occNodes[occSelected] ? (occNodes[occSelected].product || '') : '', occName: occSelected >= 0 && occNodes[occSelected] ? occDisplayName(occNodes[occSelected]) : '全体', cats: saCatState(), showAll: !!showAllAtOnce }; // v880: PMIの表示(種類・一斉表示)も保存
+    return { r: { ...sceneRotation }, s: sceneScale, t: { ...sceneTranslation }, occ: occSelected, occProduct: occSelected >= 0 && occNodes[occSelected] ? (occNodes[occSelected].product || '') : '', occName: occSelected >= 0 && occNodes[occSelected] ? occDisplayName(occNodes[occSelected]) : '全体', cats: saCatState(), showAll: !!showAllAtOnce, occView: occSelected >= 0 ? occView : 'all' }; // v881: 表示方法(周りを薄く・単体のみ)も保存 // v880: PMIの表示(種類・一斉表示)も保存
   }
   // v880: 「画角はできているが、PMIの表示まで保存できていない。その画角で注記のみ・寸法のみ・溶接記号のみで表示させた場合も保存したい」。
   //  保存するときに、今の表示の画像に加えて、同じ画角で種類を1つだけにした画像(注記のみ・寸法のみ・溶接記号のみ)も作って一緒に保存する。
@@ -17377,16 +17377,54 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     document.body.appendChild(a); a.click(); a.remove();
   }
   const nowStamp = () => { const d = new Date(), z2 = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '/' + z2(d.getMonth() + 1) + '/' + z2(d.getDate()) + ' ' + z2(d.getHours()) + ':' + z2(d.getMinutes()); };
-  function goSavedView(v) {
+  // v881: 「保存したビューのボタンを押せば、今どこを選んで何を出していても、保存したときの部分・画角・PMIの表示へ自動で移る」。
+  //  (例: 全体図で80Aを右斜め前から溶接記号だけ出して保存 → 40Aの寸法だけを見ている状態から押すと、80Aの右斜め前・溶接記号だけに戻る)
+  //  順番に行う: 一斉表示をいったん止める → 保存した部分を選ぶ(サブアセンブリのSTEPの読み込みを待つ) → 表示方法(周りを薄く等) →
+  //  表示する種類 → 一斉表示 → 画角(向き・拡大・位置)。選び直しや一斉表示の「画面に合わせる」で画角が動くので、最後にもう一度合わせる
+  let savedViewGoTok = 0;
+  function savedViewOccIndex(v) {
+    if (v.occ == null || v.occ < 0) return -1;
+    const prod = v.occProduct || '';
+    if (occNodes[v.occ] && (occNodes[v.occ].product || '') === prod) return v.occ;
+    // 読み込み直しなどで番号がずれたときは、名前で探す
+    let k = occNodes.findIndex((o) => (o.product || '') === prod && prod);
+    if (k < 0 && v.occName) k = occNodes.findIndex((o) => occDisplayName(o) === v.occName);
+    return k;
+  }
+  async function goSavedView(v) {
+    const tok = ++savedViewGoTok;
+    const alive = () => tok === savedViewGoTok;
+    const apply = () => { sceneRotation = quatNormalize(v.r); sceneScale = v.s; sceneTranslation = { x: v.t.x, y: v.t.y, z: v.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; window.__saReframe = false; } lastOcclusionRotation = null; lastDeclutterStateKey = null; markRenderActive(800); };
     try {
-      if (v.occ != null && v.occ >= 0 && occNodes[v.occ] && (occNodes[v.occ].product || '') === (v.occProduct || '')) { if (occSelected !== v.occ) selectOccurrence(v.occ); }
-      else if (v.occ == null || v.occ < 0) { if (occSelected >= 0) selectOccurrence(-1); }
-      const apply = () => { sceneRotation = quatNormalize(v.r); sceneScale = v.s; sceneTranslation = { x: v.t.x, y: v.t.y, z: v.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; } markRenderActive(800); };
-      // v880: 保存したときのPMIの表示(一斉表示・表示する種類)も戻す
-      if (v.showAll != null && !!v.showAll !== !!showAllAtOnce) { try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ } }
+      const wantShowAll = v.showAll != null ? !!v.showAll : !!showAllAtOnce;
+      // 1) 一斉表示中なら、いったん止める(並べ直しと部分の選び直しが重ならないように)
+      if (showAllAtOnce) { try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ } }
+      // 2) 保存したときに選んでいた部分(サブアセンブリ・部品)を選ぶ
+      const k = savedViewOccIndex(v);
+      if (v.occ != null && v.occ >= 0 && k < 0) showToast('保存したときに選んでいた部分(' + (v.occName || '') + ')が見つかりません。画角とPMIの表示だけ戻します', true);
+      if (k >= 0) { if (occSelected !== k) selectOccurrence(k); }
+      else if (occSelected >= 0) selectOccurrence(-1);
+      if (k >= 0 && v.occView && occView !== v.occView) setOccView(v.occView);
+      // サブアセンブリのSTEP(PMI)を読み込んでいるときは、終わるまで待つ
+      try { await subPmiChain; } catch (e) { /* そのまま */ }
+      if (!alive()) return;
+      apply();
+      await svSettle(120, 400);
+      if (!alive()) return;
+      // 3) 表示する種類(寸法・注記・溶接記号)
       if (v.cats) { try { saSetCats(v.cats); } catch (e) { /* そのまま */ } }
-      apply(); setTimeout(apply, 120); // 部分を選び直したときの「画面に合わせる」のあとでもう一度
-      setTimeout(apply, 450);
+      // 4) 一斉表示
+      if (wantShowAll && !showAllAtOnce) {
+        apply();
+        try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ }
+        if (v.cats) { try { saApplyMode(v.cats, true); } catch (e) { /* そのまま */ } }
+      }
+      // 5) 画角。選び直し・一斉表示の「画面に合わせる」が終わったあとにも合わせ直す
+      apply();
+      await svSettle(150, 600);
+      if (!alive()) return;
+      apply();
+      if (wantShowAll) { await svSettle(300, 2000); if (!alive()) return; apply(); }
     } catch (e) { showToast('このビューを表示できませんでした', true); }
   }
   document.getElementById('saveViewBtn').addEventListener('click', async () => {
@@ -38058,6 +38096,9 @@ pmi._lineFarPoint = null;
           const visibleWelds = [];
           for (const pmi of pmiList) {
             if (pmi.category !== 'weld' || pmi._markerOccluded) continue;
+            // v881: 今出せない溶接記号(ほかのサブアセンブリのSTEPから読み込んだもの・種類を消しているもの)は数に入れない。
+            //  別のサブアセンブリを開いてから戻ると、そちらの溶接記号が「5つまで」の枠を取り、出るはずの溶接記号が消えていた
+            if (!isCategoryVisible(pmi)) continue;
             if (pmi._dimHoldHide) { pmi._markerOccluded = true; pmi._farOccluded = true; continue; } // v525: 消えた直後は出さない
             const key = pmi._markerAnchor || pmi.anchor;
             if (!key) continue;
