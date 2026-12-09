@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v891</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v892</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11532,11 +11532,14 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         if (a0 && b0 && e1) {
           let wx = b0.x - a0.x, wy = b0.y - a0.y; const wl = Math.hypot(wx, wy);
           const vx = (e1.x - a0.x) / k, vy = (e1.y - a0.y) / k; // 寸法補助線の向きに1mm動かしたときの画面上の動き
-          if (wl > 1e-6 && Math.hypot(vx, vy) > 1e-4) {
-            wx /= wl; wy /= wl;
+          if (Math.hypot(vx, vy) > 1e-4) { // v892: 寸法線が点に見える向きでも、寸法補助線の向きにだけ動かす
+            if (wl > 1e-6) { wx /= wl; wy /= wl; } else { wx = 0; wy = 0; }
             const det = wx * vy - wy * vx;
-            if (Math.abs(det) > 0.15 * Math.hypot(vx, vy)) {
-              const al = (dxPix * vy - dyPix * vx) / det, be = (wx * dyPix - wy * dxPix) / det; // 画面の動き = al*(寸法線の向き) + be*(1mmの動き)
+            // v892: 「寸法線や寸法補助線もずっと同じ面に」。寸法の面を真横に近い向きから見ていても(det が小さくても)、画面の動きを
+            //  寸法補助線の向きの動きに写して、寸法線ごと寸法の面の中だけで動かす(画面に平行な面での移動にはしない)
+            {
+              const vv = vx * vx + vy * vy;
+              const al = 0, be = Math.abs(det) > 0.15 * Math.hypot(vx, vy) ? (wx * dyPix - wy * dxPix) / det : (dxPix * vx + dyPix * vy) / vv; // 画面の動き = al*(寸法線の向き) + be*(1mmの動き)
               if (be) {
                 userDimShiftEnsure();
                 const id = String(p.id), u = userDimShifts.get(id) || [0, 0, 0];
@@ -11552,6 +11555,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         }
       }
     } catch (err) { /* これまでどおり数値だけ動かす */ }
+    try { if (dimExtDir3(p)) return; } catch (err) { /* そのまま */ } // v892: 寸法補助線のある寸法は、寸法の面から外れる動かし方(画面に平行な面での移動)をしない
     const anchorLocal = p._markerAnchor || p.anchor; if (!anchorLocal) return;
     const offset = posOffsets.get(p.id) || zeroOffset();
     const basis = computeDragBasis(anchorLocal, offset); if (!basis) return;
@@ -11744,7 +11748,30 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   // マーカー位置のすべてをまとめて平行移動する -- 画面上の見た目のラベル
   // 位置だけをずらす見せかけの調整ではなく、モデルを回転・ズームしても
   // 動かした位置に付いてくる「本物の」ジオメトリ移動にするため。
-  let posOffsets = new Map();
+  let posOffsets = planeSafeOffsets(new Map());
+  // v892: 「寸法線や寸法補助線もずっと同じ面に」「寸法値が(画面に)平行になることは絶対に無くす」。寸法の位置調整(PMI一覧の調整・
+  //  ドラッグ調整・保存した位置の読み込み)でずらした量のうち、寸法の面に垂直な分は使わない(寸法線・寸法補助線・数値が寸法の面の中にとどまる)
+  function planeSafeOffsets(m) {
+    const get0 = Map.prototype.get;
+    m.get = function (id) {
+      const o = get0.call(this, id);
+      if (!o) return o;
+      try {
+        if (!planeSafeOffsets._c || planeSafeOffsets._c.list !== pmiList || planeSafeOffsets._c.n !== pmiList.length) planeSafeOffsets._c = { list: pmiList, n: pmiList.length, byId: new Map(pmiList.map((q) => [q.id, q])) };
+        const q = planeSafeOffsets._c.byId.get(id);
+        if (!q || q.category !== 'dimension') return o;
+        let nn = null;
+        const P = q._dimArrowLinePoints, ed = dimExtDir3(q);
+        if (P && P.length === 2 && ed) { const d = [P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]]; const c = [d[1] * ed[2] - d[2] * ed[1], d[2] * ed[0] - d[0] * ed[2], d[0] * ed[1] - d[1] * ed[0]], l = Math.hypot(c[0], c[1], c[2]); if (l > 1e-9) nn = [c[0] / l, c[1] / l, c[2] / l]; }
+        if (!nn && q.annotationPlane && q.annotationPlane.normal) { const a = q.annotationPlane.normal, l = Math.hypot(a[0], a[1], a[2]); if (l > 1e-9) nn = [a[0] / l, a[1] / l, a[2] / l]; }
+        if (!nn) return o;
+        const k = o.x * nn[0] + o.y * nn[1] + o.z * nn[2];
+        if (Math.abs(k) < 1e-9) return o;
+        return { x: o.x - nn[0] * k, y: o.y - nn[1] * k, z: o.z - nn[2] * k };
+      } catch (e) { return o; }
+    };
+    return m;
+  }
   // pmi.id -> {x,y,z}。引出線(設計指示線)のうち、記号に近い側の点
   // (pmi._lineNearPoint、及びその周辺の点)だけに追加で加算するオフセット。
   // モデルに接している側(pmi._lineFarPoint、実際の指示点)は、posOffsetsで
@@ -18196,7 +18223,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     userDimShiftEnsure(); // v858: ずらした寸法も元に戻す
     if (posOffsets.size === 0 && lineEndOffsets.size === 0 && userDimShifts.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
     userDimShifts = new Map(); userDimShiftSave();
-    posOffsets = new Map();
+    posOffsets = planeSafeOffsets(new Map()); // v892
     lineEndOffsets = new Map();
     for (const pmi of pmiList) rebuildPmiLineBuffer(pmi);
     showToast('表示位置をすべて初期位置に戻しました。', false);
@@ -18600,7 +18627,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (!keepView) {
     measuredValues = new Map();
     weldNotes = new Map();
-    posOffsets = new Map();
+    posOffsets = planeSafeOffsets(new Map()); // v892
     lineEndOffsets = new Map();
     }
     currentSourceFile = pmiData.sourceFile || null;
