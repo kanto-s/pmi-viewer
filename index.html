@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v889</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v890</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -13637,7 +13637,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (pmi._cutLeaf != null && (pmi._cutNear || pmi._cutFar)) { const solo = occView === 'solo' && occSelected === pmi._cutLeaf; if (pmi._cutNear ? !solo : solo) return false; }
     // v713: カッティングリストの長さの寸法(STEPに無く、ビューアが作るもの)は、その部品を選んだときだけ表示する。
     // 親アセンブリ・サブアセンブリを選んでいるときは、そのSTEPに入っている寸法だけを表示する
-    if (pmi._cutLeaf != null) return occSelected === pmi._cutLeaf && cutDimVariantShown(pmi);
+    if (pmi._cutLeaf != null) return occSelected === pmi._cutLeaf && !pmi._calcRemainder && cutDimVariantShown(pmi); // v890: 残りの長さ(計算値)は出さない
     if (pmi._elbowX) return occSelected >= 0 && occSelected === pmi._elbowLeaf; // v749: エルボを選んだときだけ
     if (pmi._joinWeld) return occView !== 'all' && joinWeldVisibleFor(pmi, occSelected); // v856: つなぎ目の両側のサブアセンブリ・部品を選んだとき
     // v415: サブアセンブリのSTEPから来たPMIは、そのサブアセンブリ(またはその中の
@@ -13646,7 +13646,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (pmi._subOcc != null) {
       if (subDimSuperseded(pmi)) return false; // v816
       if (occSelected < 0 || !occNodes.length || occNodes[occSelected].parent < 0 || occView === 'all') return false; // v558
-      if (occIsLeafPart(occSelected) && pmi.category === 'dimension') return dimMeasuresOnlyLeaf(pmi, occSelected); // v861: その部品だけを測っている寸法だけ: 配管の長さの中に並ぶ寸法も出す
+      if (occIsLeafPart(occSelected) && pmi.category === 'dimension') return !leafHasCutDim(occSelected) && dimMeasuresOnlyLeaf(pmi, occSelected); // v890: 配管の長さの寸法があるときはそれだけ / v861: その部品だけを測っている寸法だけ: 配管の長さの中に並ぶ寸法も出す
       if (pmiBelongsToOcc(pmi, occSelected)) return true;
       return occIsLeafPart(occSelected) && pmiRelatedToOcc(pmi, occSelected); // v660: 個別の配管に関連する指示
     }
@@ -13661,7 +13661,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // 親のPMIを隠す(範囲の外の部品なら、親のSTEPのPMIのうち、その部品に関連するものを表示する)
     const leafSel = occIsLeafPart(occSelected);
     if (subStepsLoaded() && !(leafSel && !occCoveredBySubStep(occSelected)) && !(leafSel && pmi.category === 'weld') && !parentDimKept(pmi, occSelected)) return false; // v816: 全体図に入っている寸法は出す
-    if (leafSel && pmi.category === 'dimension') return dimMeasuresOnlyLeaf(pmi, occSelected); // v861: 部品を選んでいるときは、その部品だけを測っている寸法だけ
+    if (leafSel && pmi.category === 'dimension') return !leafHasCutDim(occSelected) && dimMeasuresOnlyLeaf(pmi, occSelected); // v890 / v861: 部品を選んでいるときは、その部品だけを測っている寸法だけ
     return pmiBelongsToOcc(pmi, occSelected) || (leafSel && pmiRelatedToOcc(pmi, occSelected));
   }
   // v422: フォルダ読み込みで、サブアセンブリのSTEPが1つ以上対応づいているか
@@ -13679,8 +13679,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       if (dimHasNoValue(pmi)) continue; // v746
       if (pmi._elbowX) { if (idx === pmi._elbowLeaf) { c.dimension++; c.total++; } continue; } // v749
       if (pmi._joinWeld) { if (joinWeldVisibleFor(pmi, idx)) { c.weld++; c.total++; } continue; } // v856
-      if (pmi._cutLeaf != null) { if (pmi._cutLeaf === idx && (pmi._cutVariant === 'a' || pmi._cutVariant === 'r')) { c[pmi.category] = (c[pmi.category] || 0) + 1; c.total++; } continue; } // v702
-      if (leafSel && pmi.category === 'dimension') { if (!dimMeasuresOnlyLeaf(pmi, idx)) continue; } // v861
+      if (pmi._cutLeaf != null) { if (pmi._cutLeaf === idx && pmi._cutVariant === 'a') { c[pmi.category] = (c[pmi.category] || 0) + 1; c.total++; } continue; } // v702
+      if (leafSel && pmi.category === 'dimension') { if (leafHasCutDim(idx) || !dimMeasuresOnlyLeaf(pmi, idx)) continue; } // v890 / v861
       else if (!pmiBelongsToOcc(pmi, idx) && !(leafSel && pmiRelatedToOcc(pmi, idx))) continue;
       // v422: 親のSTEPのPMIは表示しないので、件数にも含めない
       if (pmi._subOcc == null && subStepsLoaded() && occPmiOnlySelected && !leafOutside && !(leafSel && pmi.category === 'weld') && !parentDimKept(pmi, idx)) continue; // v816
@@ -42993,6 +42993,50 @@ pmi._lineFarPoint = null;
   }
   // v835: 「カッティングリストの寸法づくりで約1秒止まる」。少しずつ(空いている時間に)進められる形にした(計算・結果は同じ)。
   //  yield の所で一時停止できる。続けて最後まで計算するときは makeCutListDims を使う
+  // v890: 配管の長さの寸法を置く面(法線)の候補。
+  //  1) その配管の軸を含む面に置かれたSTEPの寸法のうち、寸法線が配管と平行で、配管にいちばん近いもの(例: 400)の面
+  //     (サブアセンブリのSTEP・全体図のSTEPの両方から探す。配管ごとに確かめるので、配管によって面が変わる)
+  //  2) 見つからなければ、正面・平面・側面(モデルの座標の面)のうち配管の軸を含む面(どちらが空いているかは置くときに確かめる)
+  //  斜めの面(寸法の向きを配管の外向きに合わせた面)には置かない
+  function cutPipePlaneNs(p, notes) {
+    const ax = v3.norm(p.axis);
+    const Lp = v3.dot(v3.sub(p.c1, p.c0), ax);
+    let best = null; const seen = new Set();
+    for (const q of (notes || []).concat(pmiList || [])) {
+      if (!q || seen.has(q)) continue; seen.add(q);
+      if (q.category !== 'dimension' || q._cutLeaf != null || q._elbowX || q._jisDim || q._calcRemainder || q._joinWeld) continue;
+      if (!q.annotationPlane || !q.annotationPlane.normal) continue;
+      const n = v3.norm(q.annotationPlane.normal);
+      if (!(Math.abs(v3.dot(n, ax)) < 0.03)) continue; // 配管の軸を含む面だけ
+      let a = null, b = null, bl = 0;
+      for (const ln of (q._nativeLines || q.lines || [])) { if (!ln || ln.length < 2) continue; const u = ln[0], w = ln[ln.length - 1], l = Math.hypot(w[0] - u[0], w[1] - u[1], w[2] - u[2]); if (l > bl) { bl = l; a = u; b = w; } }
+      if (!a || bl < 1) continue;
+      const dir = v3.norm(v3.sub(b, a)), par = Math.abs(v3.dot(dir, ax)) > 0.98;
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], rel = v3.sub(m, p.c0), s = v3.dot(rel, ax);
+      const pd = v3.sub(rel, [ax[0] * s, ax[1] * s, ax[2] * s]), perpD = Math.hypot(pd[0], pd[1], pd[2]);
+      const lo = Math.min(s, Lp), hi = Math.max(0, s); const gap = s < Math.min(0, Lp) ? Math.min(0, Lp) - s : s > Math.max(0, Lp) ? s - Math.max(0, Lp) : 0;
+      const score = (par ? 0 : 100000) + perpD + gap * 2;
+      if (!best || score < best.score) best = { n, score };
+    }
+    if (best) return [{ n: best.n, pen: 0 }];
+    const E = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const out = [];
+    for (const e of E) if (Math.abs(v3.dot(e, ax)) < 0.03) out.push({ n: e, pen: out.length ? 0.5 : 0 });
+    if (!out.length) { // 斜めの配管: 軸にいちばん直角に近い座標の向きを、軸に直角になるよう直した面
+      let e = E[0]; for (const f of E) if (Math.abs(v3.dot(f, ax)) < Math.abs(v3.dot(e, ax))) e = f;
+      const d = v3.dot(e, ax); out.push({ n: v3.norm([e[0] - ax[0] * d, e[1] - ax[1] * d, e[2] - ax[2] * d]), pen: 0 });
+    }
+    return out;
+  }
+  // v890: 配管を選んだときは、その配管そのものの長さの寸法だけを出す(並びの寸法・残りの長さ(計算値)は出さない)
+  let cutLeafDimCache = { list: null, n: -1, set: null };
+  function leafHasCutDim(leaf) {
+    if (cutLeafDimCache.list !== pmiList || cutLeafDimCache.n !== pmiList.length) {
+      const set = new Set(); for (const q of pmiList) if (q && q._cutLeaf != null && !q._calcRemainder && q.category === 'dimension') set.add(q._cutLeaf);
+      cutLeafDimCache = { list: pmiList, n: pmiList.length, set };
+    }
+    return cutLeafDimCache.set.has(leaf);
+  }
   function* makeCutListDimsGen(occ, tables, fileName, notes) {
     try { const lv0 = []; for (let i = 0; i < occNodes.length; i++) if (occNodes[i].childCount === 0 && isOccWithin(i, occ)) lv0.push(i); inferFramedNoteGlyphs(notes, lv0); } catch (e) { console.warn('照合番号の文字の推定に失敗しました', e); }
     // v705: 同じSTEPの寸法の文字の高さ(中央値)
@@ -43193,7 +43237,7 @@ pmi._lineFarPoint = null;
     } catch (e) { subPts.length = 0; }
     yield 0;
     const placeOf = new Map(); // 行 -> {od, dist}
-    if (natN && subPts.length) {
+    if (true) { // v890: 配管ごとに、近くのSTEPの寸法と同じ面を確かめて置く(どの配管も必ずここで置く)
       // v712: JIS B 0001・B 0060 に倣い、寸法線は配管のすぐ外側(形体から適当な間隔)に、配管の軸に平行に引く。
       // 寸法補助線は配管の両端から軸に直角に出し、寸法線を少し越える所まで(長く伸ばさない)。寸法線・数値が
       // ほかの部品に重なる側は避け(配管の反対側を使う)、同じ側に並ぶ寸法は重ならないよう間隔をあける
@@ -43217,10 +43261,10 @@ pmi._lineFarPoint = null;
       for (let ri = 0; ri < R; ri++) {
         if (!(assign[ri] >= 0)) continue;
         const p = pipes[assign[ri]];
-        let od0 = v3.cross(natN, p.axis);
-        if (Math.hypot(od0[0], od0[1], od0[2]) < 0.3) continue; // 管が面に垂直なときは従来の置き方
-        od0 = v3.norm(od0);
-        cand.push({ ri, p, od0, len: p.len });
+        // v890: 「寸法は正面・平面・側面のいずれかに、STEPに入っている寸法と同じように入れる」「配置面は都度変わるので、確認しつつ入れる」。
+        //  サブアセンブリ全体でいちばん多い面に決め打ちせず、配管ごとに、その配管と平行で近いSTEPの寸法(例: 400)の面を使う
+        //  (無ければ、正面・平面・側面のうち配管の軸を含む面)。斜めの面には置かない
+        cand.push({ ri, p, pls: cutPipePlaneNs(p, notes), len: p.len });
       }
       cand.sort((a2, b2) => a2.len - b2.len);
       for (const c of cand) {
@@ -43228,7 +43272,7 @@ pmi._lineFarPoint = null;
         const p = c.p, TXT = Math.max(cutDimTxtH > 0 ? cutDimTxtH : 3.5, p.rOut * 0.6);
         const s0 = v3.dot(p.c0, p.axis), s1 = v3.dot(p.c1, p.axis), lo = Math.min(s0, s1), hi = Math.max(s0, s1);
         const D0 = p.rOut + TXT * 1.6;
-        const blockedAt = (od, D) => { // 寸法線と数値の帯に、ほかの部品の点がいくつあるか
+        const blockedAt = (od, D, natN) => { // 寸法線と数値の帯に、ほかの部品の点がいくつあるか(natN: この配管の寸法を置く面の法線)
           let k = 0; const base = v3.dot(p.c0, od), nb = v3.dot(p.c0, natN);
           for (const q of subPts) {
             if (q.leaf === p.leaf) continue;
@@ -43264,21 +43308,25 @@ pmi._lineFarPoint = null;
           }
           return k;
         };
-        const outward = v3.dot(c.od0, v3.sub(p.center, sc)) >= 0 ? 1 : -1;
         let best = null;
+        for (const pl of c.pls) { // v890: 候補の面(STEPの寸法と同じ面が見つかったときは、その1つだけ)
+        const natN = pl.n, od0 = v3.norm(v3.cross(natN, p.axis));
+        const outward = v3.dot(od0, v3.sub(p.center, sc)) >= 0 ? 1 : -1;
         for (const sg of [outward, -outward]) {
           yield 0;
-          const od = c.od0.map((x) => x * sg);
+          const od = od0.map((x) => x * sg);
           const Ds = [0, 1, 2, 3].map((st) => D0 + st * TXT * 2.4);
           { const base = v3.dot(p.c0, od), nb = v3.dot(p.c0, natN); for (const N of natDimLines) { if (Math.abs(v3.dot(N.dir, p.axis)) < 0.98) continue; const m = cutVScale(cutVAdd(N.a, N.b), 0.5); if (Math.abs(v3.dot(m, natN) - nb) > p.rOut * 1.5) continue; const eN = v3.dot(m, od) - base; if (eN > p.rOut * 0.5) { Ds.push(eN + TXT * 2.4); if (eN - TXT * 2.4 > p.rOut + TXT * 0.8) Ds.push(eN - TXT * 2.4); } } }
           Ds.sort((x, y) => x - y);
           for (let step = 0; step < Ds.length; step++) {
-            const D = Ds[step], b2 = blockedAt(od, D);
-            const score = b2 * 10 + step * 3 + (sg === outward ? 0 : 1);
+            const D = Ds[step], b2 = blockedAt(od, D, natN);
+            const score = b2 * 10 + step * 3 + (sg === outward ? 0 : 1) + pl.pen;
             if (!best || score < best.score) best = { od, D, score };
             if (b2 === 0) break;
           }
         }
+        }
+        if (!best) continue;
         placed.push({ od: best.od, lo, hi, D: best.D, c0: p.c0 });
         placeOf.set(c.ri, { od: best.od, dist: best.D });
       }
