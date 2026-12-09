@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v890</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v891</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36583,6 +36583,7 @@ pmi._lineFarPoint = null;
       // v889: ビューアが作った直径の寸法(配管の端の外径など)は、作ったときの位置(その部品の端のすぐ外)のまま。サブアセンブリの形の外へ並べると、
       //  同じ軸に積み重なったほかの部品(弁・エルボなど)の先まで離れてしまうため
       if (isDia && (p._cutLeaf != null || p._elbowX)) continue;
+      if (p._cutRefAligned) continue; // v891: STEPの寸法(例: 400)と同じ位置にそろえた配管の長さの寸法は、そのまま(並べ直さない)
       const info = jisDimExtensionInfo3D(p);
       if (!info || !info.exts || info.exts.length !== 2) continue;
       const A = p._dimArrowLinePoints[0], B = p._dimArrowLinePoints[1];
@@ -43008,17 +43009,31 @@ pmi._lineFarPoint = null;
       if (!q.annotationPlane || !q.annotationPlane.normal) continue;
       const n = v3.norm(q.annotationPlane.normal);
       if (!(Math.abs(v3.dot(n, ax)) < 0.03)) continue; // 配管の軸を含む面だけ
+      // v891: 寸法線 = 2本の平行な寸法補助線に直角な線(いちばん長い線は寸法補助線のこともあるため、長さでは決めない)
+      const segs = [];
+      for (const ln of (q._nativeLines || q.lines || [])) { if (!ln || ln.length < 2) continue; const u = ln[0], w = ln[ln.length - 1], l = Math.hypot(w[0] - u[0], w[1] - u[1], w[2] - u[2]); if (l > 0.5) segs.push({ u, w, l, d: [(w[0] - u[0]) / l, (w[1] - u[1]) / l, (w[2] - u[2]) / l] }); }
       let a = null, b = null, bl = 0;
-      for (const ln of (q._nativeLines || q.lines || [])) { if (!ln || ln.length < 2) continue; const u = ln[0], w = ln[ln.length - 1], l = Math.hypot(w[0] - u[0], w[1] - u[1], w[2] - u[2]); if (l > bl) { bl = l; a = u; b = w; } }
+      for (const sg of segs) {
+        const perp = segs.filter((o) => o !== sg && Math.abs(v3.dot(o.d, sg.d)) < 0.02);
+        let ok = false; for (let i = 0; i < perp.length && !ok; i++) for (let j = i + 1; j < perp.length; j++) if (Math.abs(v3.dot(perp[i].d, perp[j].d)) > 0.999) { ok = true; break; }
+        if (ok && sg.l > bl) { bl = sg.l; a = sg.u; b = sg.w; }
+      }
       if (!a || bl < 1) continue;
       const dir = v3.norm(v3.sub(b, a)), par = Math.abs(v3.dot(dir, ax)) > 0.98;
       const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], rel = v3.sub(m, p.c0), s = v3.dot(rel, ax);
       const pd = v3.sub(rel, [ax[0] * s, ax[1] * s, ax[2] * s]), perpD = Math.hypot(pd[0], pd[1], pd[2]);
       const lo = Math.min(s, Lp), hi = Math.max(0, s); const gap = s < Math.min(0, Lp) ? Math.min(0, Lp) - s : s > Math.max(0, Lp) ? s - Math.max(0, Lp) : 0;
-      const score = (par ? 0 : 100000) + perpD + gap * 2;
-      if (!best || score < best.score) best = { n, score };
+      // v891: 「寸法線および寸法補助線も一緒」。配管と平行で、測っている範囲が配管と重なるSTEPの寸法(例: 400)があれば、
+      //  その寸法と同じ側・同じ位置(寸法線の位置)に、寸法線・寸法補助線をそろえて置く
+      const a0 = v3.dot(v3.sub(a, p.c0), ax), a1 = v3.dot(v3.sub(b, p.c0), ax);
+      const ov = Math.min(Math.max(a0, a1), Math.max(0, Lp)) - Math.max(Math.min(a0, a1), Math.min(0, Lp));
+      let over = 0; // STEPの寸法の、寸法線から先へ出ている寸法補助線の長さ
+      if (par) { const dl = dir, ds = []; for (const sg of segs) { if (Math.abs(v3.dot(sg.d, dl)) > 0.02) continue; const dist = (pt) => { const r = v3.sub(pt, a), t = v3.dot(r, dl); return Math.hypot(r[0] - dl[0] * t, r[1] - dl[1] * t, r[2] - dl[2] * t); }; ds.push(Math.min(dist(sg.u), dist(sg.w))); } if (ds.length) { ds.sort((x, y) => x - y); over = ds[Math.floor(ds.length / 2)]; } }
+      const ref = par && ov > Math.abs(Lp) * 0.5 ? { m, ext: q, over } : null;
+      const score = (par ? 0 : 100000) + (ref ? 0 : 10000) + perpD + gap * 2; // 範囲の重なる平行な寸法を最優先
+      if (!best || score < best.score) best = { n, score, ref };
     }
-    if (best) return [{ n: best.n, pen: 0 }];
+    if (best) return [{ n: best.n, pen: 0, ref: best.ref }];
     const E = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const out = [];
     for (const e of E) if (Math.abs(v3.dot(e, ax)) < 0.03) out.push({ n: e, pen: out.length ? 0.5 : 0 });
@@ -43309,7 +43324,15 @@ pmi._lineFarPoint = null;
           return k;
         };
         let best = null;
-        for (const pl of c.pls) { // v890: 候補の面(STEPの寸法と同じ面が見つかったときは、その1つだけ)
+        { // v891: 平行で範囲の重なるSTEPの寸法と同じ側・同じ寸法線の位置にそろえる
+          const pl0 = c.pls[0];
+          if (pl0 && pl0.ref) {
+            const od0 = v3.norm(v3.cross(pl0.n, p.axis)), rel = v3.sub(pl0.ref.m, p.c0);
+            let dd = v3.dot(rel, od0); const od = dd >= 0 ? od0 : od0.map((x) => -x); dd = Math.abs(dd);
+            if (dd > p.rOut + TXT * 0.8) best = { od, D: dd, score: 0, ref: true, over: pl0.ref.over };
+          }
+        }
+        if (!best) for (const pl of c.pls) { // v890: 候補の面(STEPの寸法と同じ面が見つかったときは、その1つだけ)
         const natN = pl.n, od0 = v3.norm(v3.cross(natN, p.axis));
         const outward = v3.dot(od0, v3.sub(p.center, sc)) >= 0 ? 1 : -1;
         for (const sg of [outward, -outward]) {
@@ -43328,7 +43351,7 @@ pmi._lineFarPoint = null;
         }
         if (!best) continue;
         placed.push({ od: best.od, lo, hi, D: best.D, c0: p.c0 });
-        placeOf.set(c.ri, { od: best.od, dist: best.D });
+        placeOf.set(c.ri, { od: best.od, dist: best.D, ref: !!best.ref, over: best.over });
       }
     }
     const lenOfLeaf = new Map(); // v739
@@ -43346,7 +43369,7 @@ pmi._lineFarPoint = null;
       if (parseFloat(r.len) > 0) lenOfLeaf.set(p.leaf, parseFloat(r.len));
       if (placeOf.has(ri)) {
         const pl = placeOf.get(ri);
-        const q1 = buildCutListDim(occ, r, p, sc, fileName, null, 'a', pl, cutDigitMap); if (q1) { q1._cutSingle = true; out.push(q1); } // v712: どの表示でも配管のすぐ外側の1つだけ
+        const q1 = buildCutListDim(occ, r, p, sc, fileName, null, 'a', pl, cutDigitMap); if (q1) { q1._cutSingle = true; if (pl.ref) q1._cutRefAligned = true; out.push(q1); } // v712: どの表示でも配管のすぐ外側の1つだけ
         continue;
       }
       // 寸法を置く面を2通り(軸のまわりに90°違い)作っておき、見る向きに合わせて面が正面に近い方を出す
@@ -44026,7 +44049,7 @@ pmi._lineFarPoint = null;
     // v705: 寸法の大きさ(文字の高さ・寸法線までの間隔・矢印)は、同じSTEPに記録された寸法の文字の高さに合わせる
     // (以前は文字の高さ3.5mm固定で、80Aの配管では画面上で小さすぎて見えなかった)
     const TXT_H = Math.max(cutDimTxtH > 0 ? cutDimTxtH : 3.5, p.rOut * 0.6); // v707: 配管の太さに対して小さすぎない大きさ(外径の約3割)
-    const GAP = Math.max(12, TXT_H * 1.6), OVER = TXT_H * 0.43, ARR_L = TXT_H * 0.95, ARR_W = TXT_H * 0.16, TXT_GAP = TXT_H * 0.3;
+    const GAP = Math.max(12, TXT_H * 1.6), OVER = place && place.over > 0.1 && place.over < TXT_H * 6 ? place.over : TXT_H * 0.43, ARR_L = TXT_H * 0.95, ARR_W = TXT_H * 0.16, TXT_GAP = TXT_H * 0.3;
     const dist = place && place.dist > 0 ? place.dist : p.rOut + GAP;
     const a0 = cutVAdd(p.c0, cutVScale(od, p.rOut)), a1 = cutVAdd(p.c1, cutVScale(od, p.rOut)); // 外形の上の点
     const d0 = cutVAdd(p.c0, cutVScale(od, dist)), d1 = cutVAdd(p.c1, cutVScale(od, dist));   // 寸法線の両端
