@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v879</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v880</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -8995,7 +8995,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   function isUserViewMoving(now) {
     if (!(lastUserViewInputAt > lastUserViewReleaseAt)) return false;
     if (now - lastUserViewInputAt < viewStillMs()) return true;
-    if (pmiPointerHeld && now - lastUserViewInputAt < HELD_STILL_MS) return true; // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた)
+    if (pmiPointerHeld && now - lastUserViewInputAt < Math.max(HELD_STILL_MS, pmiFrameGapMs * 4)) return true; // v880: 1コマが遅い端末(iPadなど)でも、押したまま回している間を「止めた」と取り違えて置き直さない(振動の原因) // v812 / v851: 250→HELD_STILL_MS(押したまま一瞬止まっただけで重い置き直しが走り、回転が固まっていた)
     return pmiPointerHeld && lastUserViewInputAt >= pmiPrevRenderStartAt && now - lastUserViewInputAt < 1500;
   }
   let lastDeclutterStateKey = null; // v177: 重なり回避の再計算スロットル用(render()参照)
@@ -14361,7 +14361,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   // 画面上の基準の大きさだけを引き上げる(注記の番号・溶接記号・寸法値)。
   // v804: 「溶接記号と注記の初期の大きさをもっと大きく」との指摘。基準の倍率を約1.4倍に引き上げる
   // (注記 1.35→1.9、溶接記号 1.3→1.8)。指示線の太さ・矢尻は従来の大きさのまま(WELD_LEADER_BOOST)。
-  const NOTE_TAG_BASE_BOOST = 1.9, WELD_TAG_BASE_BOOST = 1.8;
+  // v880: 「溶接記号が大きすぎる」との指摘。溶接記号の基準の倍率を 1.8→1.3 に下げる(注記はそのまま)。
+  const NOTE_TAG_BASE_BOOST = 1.9, WELD_TAG_BASE_BOOST = 1.3;
   const WELD_LEADER_BOOST = 1.3; // 溶接記号の指示線の太さ・矢尻の大きさ(記号を大きくしても変えない)
   function weldNotationScale() {
     const raw = WELD_TEXT_TARGET_RADIUS / DEFAULT_WELD_TEXT_TARGET_RADIUS;
@@ -17191,11 +17192,20 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   // v801: 保存する画像に、寸法・注記・溶接記号・指示線・中心線も入れる(画面の重ね絵を1枚の絵にまとめる)
   async function captureViewImageFull(maxW) {
     try {
-      render();
       const W = canvas.width, H = canvas.height, k = Math.min(1, maxW / W);
       const cr = canvas.getBoundingClientRect(), sx = W / cr.width, sy = H / cr.height;
       const c2 = document.createElement('canvas'); c2.width = Math.round(W * k); c2.height = Math.round(H * k);
-      const g = c2.getContext('2d'); g.fillStyle = '#0d1b19'; g.fillRect(0, 0, c2.width, c2.height); g.drawImage(canvas, 0, 0, c2.width, c2.height);
+      const g = c2.getContext('2d');
+      // v880: 描き直しを省いたコマ(変化が無い・置き場所の決め直しの途中)で写すと、モデルの絵が真っ黒になっていた。
+      //  必ず描き直させ、写した絵が真っ黒なら次のコマでもう一度写す
+      for (let tries = 0; tries < 40; tries++) {
+        markRenderActive(200); render();
+        g.fillStyle = '#0d1b19'; g.fillRect(0, 0, c2.width, c2.height); g.drawImage(canvas, 0, 0, c2.width, c2.height);
+        let black = false;
+        try { const px = g.getImageData(2, Math.round(c2.height / 2), 1, 1).data; black = px[0] < 3 && px[1] < 3 && px[2] < 3; } catch (e) { black = false; }
+        if (!black) break;
+        await new Promise((r) => requestAnimationFrame(() => r()));
+      }
       g.scale(k * sx, k * sy); // ここから先は画面(CSS px、キャンバスの左上が原点)の座標で描く
       const loadSvg = (svgEl, w, h) => new Promise((res) => {
         try {
@@ -17285,6 +17295,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       '<div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;">' +
       '<input type="text" data-sv-name="' + i + '" value="' + escHtml(v.name || ('ビュー' + (list.length - i))) + '" style="font-size:13px; font-weight:700; border-radius:5px; border:1px solid rgba(0,0,0,0.2); padding:2px 5px;" title="名前を変える">' +
       '<div style="font-size:11px; opacity:0.7;">' + escHtml(v.when || '') + (v.occName ? ' ・ ' + escHtml(v.occName) : '') + '</div>' +
+      (v.imgs && Object.keys(v.imgs).length ? '<div style="display:flex; gap:6px; flex-wrap:wrap;">' + ['note', 'dimension', 'weld'].filter((c) => v.imgs[c]).map((c) => '<span style="display:flex; flex-direction:column; align-items:center; font-size:10px; opacity:0.85;"><img src="' + v.imgs[c] + '" alt="" style="width:64px; height:auto; border-radius:3px; cursor:pointer;" data-sv-dlc="' + i + ':' + c + '" title="' + SV_CAT_LABEL[c] + 'の画像を保存">' + SV_CAT_LABEL[c] + '</span>').join('') + '</div>' : '') + // v880
       '<textarea data-sv-memo="' + i + '" rows="2" placeholder="メモ" style="width:100%; font-size:12px; border-radius:5px; border:1px solid rgba(0,0,0,0.2); padding:3px 5px; resize:vertical;">' + escHtml(v.memo || '') + '</textarea>' +
       '<div style="display:flex; gap:4px; flex-wrap:wrap;"><button type="button" class="btn btn-ghost-label" data-sv-go="' + i + '">表示</button>' +
       '<button type="button" class="btn btn-ghost-label" data-sv-upd="' + i + '" title="このビューを、今の向き・拡大・選んでいる部分で上書きします(名前とメモはそのまま)">今の見え方で上書き</button>' +
@@ -17317,7 +17328,53 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     try { const el = document.getElementById('savedViewPicker'); if (el) el.dataset.closedFor = ''; savedViewPickerClosed = false; renderSavedViewPicker(false); } catch (e) { /* そのまま */ }
   }
   function currentViewRecord() {
-    return { r: { ...sceneRotation }, s: sceneScale, t: { ...sceneTranslation }, occ: occSelected, occProduct: occSelected >= 0 && occNodes[occSelected] ? (occNodes[occSelected].product || '') : '', occName: occSelected >= 0 && occNodes[occSelected] ? occDisplayName(occNodes[occSelected]) : '全体' };
+    return { r: { ...sceneRotation }, s: sceneScale, t: { ...sceneTranslation }, occ: occSelected, occProduct: occSelected >= 0 && occNodes[occSelected] ? (occNodes[occSelected].product || '') : '', occName: occSelected >= 0 && occNodes[occSelected] ? occDisplayName(occNodes[occSelected]) : '全体', cats: saCatState(), showAll: !!showAllAtOnce }; // v880: PMIの表示(種類・一斉表示)も保存
+  }
+  // v880: 「画角はできているが、PMIの表示まで保存できていない。その画角で注記のみ・寸法のみ・溶接記号のみで表示させた場合も保存したい」。
+  //  保存するときに、今の表示の画像に加えて、同じ画角で種類を1つだけにした画像(注記のみ・寸法のみ・溶接記号のみ)も作って一緒に保存する。
+  //  作り終えたら、種類の表示と画角を保存前の状態に戻す
+  const SV_CAT_LABEL = { note: '注記のみ', dimension: '寸法のみ', weld: '溶接記号のみ' };
+  async function svSettle(minMs, maxMs) {
+    const t0 = performance.now();
+    for (;;) {
+      await new Promise((r) => requestAnimationFrame(() => r()));
+      try { render(); } catch (e) { /* そのまま */ }
+      const el = performance.now() - t0;
+      const busy = document.body.classList.contains('sa-pending') || document.body.classList.contains('sa-settling');
+      if (el >= maxMs || (el >= minMs && !busy)) break;
+    }
+  }
+  async function captureViewImagesByCat(rec, maxW) {
+    const out = {}, save = saCatState();
+    const setView = () => { sceneRotation = quatNormalize(rec.r); sceneScale = rec.s; sceneTranslation = { x: rec.t.x, y: rec.t.y, z: rec.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; } };
+    try {
+      for (const cat of ['note', 'dimension', 'weld']) {
+        const n = pmiList.filter((p) => p.category === cat && occPmiVisibleSafe(p) && !dimHasNoValue(p)).length;
+        if (!n) continue; // その種類のPMIが無いときは作らない
+        const st = { dimension: false, note: false, weld: false }; st[cat] = true;
+        if (showAllAtOnce) { try { saApplyMode(st, true); } catch (e) { saSetCats(st); } } else saSetCats(st); // 一斉表示中は、種類ボタンと同じ手順で並べ直す
+        setView(); markRenderActive(800);
+        await svSettle(showAllAtOnce ? 500 : 250, showAllAtOnce ? 2500 : 900);
+        setView(); try { render(); } catch (e) { /* そのまま */ }
+        const img = await captureViewImageFull(maxW); if (img) out[cat] = img;
+      }
+    } finally {
+      if (showAllAtOnce) { try { saApplyMode(save, true); } catch (e) { saSetCats(save); } } else saSetCats(save);
+      setView(); markRenderActive(800);
+    }
+    await svSettle(150, 600);
+    return out;
+  }
+  async function captureAllViewImages(rec, maxW) {
+    showToast('画像を作成しています(今の表示・注記のみ・寸法のみ・溶接記号のみ)…');
+    const img = await captureViewImageFull(maxW);
+    const imgs = await captureViewImagesByCat(rec, maxW);
+    return { img, imgs };
+  }
+  function svDownload(dataUrl, v, suffix) {
+    const a = document.createElement('a'); a.href = dataUrl;
+    a.download = (v.name || 'ビュー').replace(/[\\/:*?"<>|]/g, '_') + (suffix ? '_' + suffix : '') + '_' + (v.when || '').replace(/[\\/: ]/g, '') + '.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
   }
   const nowStamp = () => { const d = new Date(), z2 = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '/' + z2(d.getMonth() + 1) + '/' + z2(d.getDate()) + ' ' + z2(d.getHours()) + ':' + z2(d.getMinutes()); };
   function goSavedView(v) {
@@ -17325,24 +17382,35 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       if (v.occ != null && v.occ >= 0 && occNodes[v.occ] && (occNodes[v.occ].product || '') === (v.occProduct || '')) { if (occSelected !== v.occ) selectOccurrence(v.occ); }
       else if (v.occ == null || v.occ < 0) { if (occSelected >= 0) selectOccurrence(-1); }
       const apply = () => { sceneRotation = quatNormalize(v.r); sceneScale = v.s; sceneTranslation = { x: v.t.x, y: v.t.y, z: v.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; } markRenderActive(800); };
+      // v880: 保存したときのPMIの表示(一斉表示・表示する種類)も戻す
+      if (v.showAll != null && !!v.showAll !== !!showAllAtOnce) { try { document.getElementById('showAllAtOnceBtn').click(); } catch (e) { /* そのまま */ } }
+      if (v.cats) { try { saSetCats(v.cats); } catch (e) { /* そのまま */ } }
       apply(); setTimeout(apply, 120); // 部分を選び直したときの「画面に合わせる」のあとでもう一度
+      setTimeout(apply, 450);
     } catch (e) { showToast('このビューを表示できませんでした', true); }
   }
   document.getElementById('saveViewBtn').addEventListener('click', async () => {
     if (!occNodes || !occNodes.length) { showToast('先にSTEPファイルを開いてください', true); return; }
     const memoEl = document.getElementById('savedViewMemo'), nameEl = document.getElementById('savedViewName');
     const list = loadSavedViews();
-    const v = Object.assign(currentViewRecord(), { id: Date.now(), name: (nameEl && nameEl.value.trim()) || ('ビュー' + (list.length + 1)), memo: memoEl ? memoEl.value : '', when: nowStamp(), img: await captureViewImageFull(640) });
+    const v = Object.assign(currentViewRecord(), { id: Date.now(), name: (nameEl && nameEl.value.trim()) || ('ビュー' + (list.length + 1)), memo: memoEl ? memoEl.value : '', when: nowStamp() });
+    Object.assign(v, await captureAllViewImages(v, 1280));
     list.unshift(v);
     if (storeSavedViews(list)) { if (memoEl) memoEl.value = ''; if (nameEl) nameEl.value = ''; renderSavedViews(); showToast('「' + v.name + '」を保存しました(次にこのファイルを開いたときも選べます)'); }
   });
   document.getElementById('savedViewList').addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-sv-go],[data-sv-del],[data-sv-dl],[data-sv-upd]'); if (!t) return;
+    const t = e.target.closest('[data-sv-go],[data-sv-del],[data-sv-dl],[data-sv-upd],[data-sv-dlc]'); if (!t) return;
     const list = loadSavedViews();
     if (t.dataset.svGo != null) { const v = list[+t.dataset.svGo]; if (v) goSavedView(v); }
     else if (t.dataset.svDel != null) { deleteSavedViewAt(t, +t.dataset.svDel); }
-    else if (t.dataset.svUpd != null) { const k = +t.dataset.svUpd, v = list[k]; if (!v) return; Object.assign(v, currentViewRecord(), { when: nowStamp(), img: await captureViewImageFull(640) }); storeSavedViews(list); renderSavedViews(); showToast('「' + (v.name || 'ビュー') + '」を今の見え方で上書きしました'); }
-    else if (t.dataset.svDl != null) { const v = list[+t.dataset.svDl]; if (v && v.img) { const a = document.createElement('a'); a.href = v.img; a.download = (v.name || 'ビュー').replace(/[\\/:*?"<>|]/g, '_') + '_' + (v.when || '').replace(/[\\/: ]/g, '') + '.jpg'; document.body.appendChild(a); a.click(); a.remove(); } }
+    else if (t.dataset.svUpd != null) { const k = +t.dataset.svUpd, v = list[k]; if (!v) return; const rec = currentViewRecord(); Object.assign(v, rec, { when: nowStamp() }, await captureAllViewImages(rec, 1280)); storeSavedViews(list); renderSavedViews(); showToast('「' + (v.name || 'ビュー') + '」を今の見え方で上書きしました'); }
+    else if (t.dataset.svDlc != null) { const [k, c] = t.dataset.svDlc.split(':'); const v = list[+k]; if (v && v.imgs && v.imgs[c]) svDownload(v.imgs[c], v, SV_CAT_LABEL[c]); } // v880: 種類ごとの画像を1枚保存
+    else if (t.dataset.svDl != null) { // v880: 今の表示の画像に加え、注記のみ・寸法のみ・溶接記号のみの画像もまとめて保存する
+      const v = list[+t.dataset.svDl]; if (v && v.img) {
+        const items = [[v.img, '']].concat(['note', 'dimension', 'weld'].filter((c) => v.imgs && v.imgs[c]).map((c) => [v.imgs[c], SV_CAT_LABEL[c]]));
+        items.forEach(([u, sfx], j) => setTimeout(() => svDownload(u, v, sfx), j * 400));
+      }
+    }
   });
   document.getElementById('savedViewList').addEventListener('change', (e) => {
     const t = e.target.closest('[data-sv-memo],[data-sv-name]'); if (!t) return;
@@ -17487,7 +17555,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   function saChipInput(cat) { const el = document.querySelector('#chipRow .count[data-cat="' + cat + '"]'); return el ? el.closest('label').querySelector('input') : null; }
   function saCatState() { const r = {}; for (const c of ['dimension', 'note', 'weld']) r[c] = visibleCategories.has(c); return r; }
   function saSetCats(st) {
-    for (const c of ['dimension', 'note', 'weld']) {
+    // v880: 先に出す種類を入れてから、消す種類を外す(途中で「何も出さない」状態を経ると、一斉表示が前の種類の組み合わせに戻してしまうため)
+    const order = ['dimension', 'note', 'weld'];
+    for (const c of order.filter((x) => st[x]).concat(order.filter((x) => !st[x]))) {
       const inp = saChipInput(c), on = !!st[c];
       if (inp) { if (inp.checked !== on) { inp.checked = on; inp.dispatchEvent(new Event('change', { bubbles: true })); } }
       else if (on) visibleCategories.add(c); else visibleCategories.delete(c);
@@ -19936,6 +20006,17 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const cands = weldTipCandidates(pmi, mvp);
     const cover = getScreenCover(mvp);
     if (!cands || !cands.length || !cover) return null;
+    // v880: 回している間は、前のコマの矢の先がまだ見えていて(60°以内・裏側でない)、指示線がモデルを横切らず、
+    // 矢の向きも良いなら、その点のまま使う(継ぎ目の上で矢の先が小刻みに移り、記号ごと振動していたため)
+    if (prevLocal && isUserViewMoving(performance.now())) {
+      for (const c of cands) {
+        if (!c.vis || c.edge) continue;
+        if (Math.abs(c.p[0] - prevLocal[0]) + Math.abs(c.p[1] - prevLocal[1]) + Math.abs(c.p[2] - prevLocal[2]) > 1e-6) continue;
+        const f = cover.segFrac(S, c.sp, 7), ang = weldApproachBad(c, S);
+        if (f === 0 && ang <= WELD_APPROACH_OK) return { local: c.p, screen: c.sp, frac: 0, ang };
+        break;
+      }
+    }
     // v810: 同じ見え方(cover)・同じ候補・同じ折れ点なら、結果は必ず同じなので覚えておいて使う
     // (止めたあとの置き直しで、同じ置き場所の候補を何度も評価していた。計算式・結果は同じ)
     let BM = pmi._bwtMemo;
@@ -37973,6 +38054,7 @@ pmi._lineFarPoint = null;
           // で判定、選択肢Gと同じ考え方)に並べ、上位5個だけを実際に表示し、
           // 残りは非表示にする。
           const WELD_MAX_VISIBLE = 5;
+          const weldViewMovingNow = isUserViewMoving(performance.now()); // v880
           const visibleWelds = [];
           for (const pmi of pmiList) {
             if (pmi.category !== 'weld' || pmi._markerOccluded) continue;
@@ -37981,7 +38063,8 @@ pmi._lineFarPoint = null;
             if (!key) continue;
             // v433: 直前に表示していたものを少し有利にして、僅差での入れ替わりを防ぐ
             const depthFromCenter = (key[0] - boundsCenter.x) * dirLocal.x + (key[1] - boundsCenter.y) * dirLocal.y + (key[2] - boundsCenter.z) * dirLocal.z +
-              (pmi._weldPrevShown ? occMargin : 0) + (pmi._dimHoldShow ? 1e9 : 0); // v525: 出た直後のものを先に残す
+              (pmi._weldPrevShown ? occMargin : 0) + (pmi._dimHoldShow ? 1e9 : 0) + // v525: 出た直後のものを先に残す
+              (pmi._weldPrevShown && weldViewMovingNow ? 1e8 : 0); // v880: 回している間は、出ていた溶接記号を入れ替えない
             visibleWelds.push({ pmi, depthFromCenter });
           }
           visibleWelds.sort((a, b) => b.depthFromCenter - a.depthFromCenter);
@@ -38875,6 +38958,7 @@ pmi._lineFarPoint = null;
       // 4件」を選ぶ。モデル側の3D座標・接続点は変更しない。
       if (!showAllAtOnce && !occShowsAllPmi()) {
         const NOTE_MAX_VISIBLE = 4;
+        const noteViewMoving = isUserViewMoving(performance.now()); // v880
         const NOTE_KEEP_PENALTY = 500; // v514: 250→500(直前に出ていた注記・照合番号をより残りやすく)
         // v514: 注記(照合番号⑤など)が件数制限で出たり消えたりした直後は、この時間だけ
         // その状態を保つ(境目付近で毎フレーム入れ替わるのを防ぐ緩衝)。
@@ -39009,6 +39093,9 @@ pmi._lineFarPoint = null;
           for (const c of noteCandidates) {
             c.baseCost = obstacleCost(c) + (c.pmi._notePrevChosen ? 0 : NOTE_KEEP_PENALTY);
             if (c.pmi._noteChangedAt != null && noteNowMs - c.pmi._noteChangedAt < NOTE_HOLD_MS) c.baseCost += c.pmi._notePrevChosen ? -3000 : 3000;
+            // v880: 回している間は、回し始めに出ていた注記を入れ替えない(出たり消えたりの振動をなくす)。
+            // 裏に回って本当に隠れたものだけ消え、空いた枠にだけ新しいものが入る
+            if (noteViewMoving && c.pmi._notePrevChosen) c.baseCost -= 1e7;
           }
           const sorted = [...noteCandidates].sort((a, b) => a.baseCost - b.baseCost);
           let beam = [{ chosen: [], score: 0, lastIndex: -1 }];
@@ -39888,7 +39975,11 @@ pmi._lineFarPoint = null;
         if (viewMovingNow && contiguous) {
           const st = pmi._smPolar;
           if (st && st.tip !== tipL && st.ax != null) { // 溶接記号の矢の先が変わったときは、記号の位置を保ったまま引き継ぐ
-            const dx = st.ax - O.x, dy = st.ay - O.y; st.r = Math.hypot(dx, dy); st.a = Math.atan2(dy, dx); st.tip = tipL;
+            // v880: 前の矢の先を今の向きで投影した点から見た位置に置き(モデルと一緒に動かす)、その位置で新しい先へ引き継ぐ。
+            // これまでは前のコマの画面位置のまま止めていたため、そのコマだけ記号がモデルに置いていかれて振動して見えた
+            let ox = st.ax, oy = st.ay;
+            if (st.tip && st.r != null) { let Op = null; try { Op = project(mvp, st.tip); } catch (e) { Op = null; } if (Op) { ox = Op.x + Math.cos(st.a) * st.r; oy = Op.y + Math.sin(st.a) * st.r; } }
+            const dx = ox - O.x, dy = oy - O.y; st.r = Math.hypot(dx, dy); st.a = Math.atan2(dy, dx); st.tip = tipL;
           }
           if (st && st.tip === tipL && performance.now() - st.t <= pmiHoldFreshMs()) { // v624
             // 前のコマの見た目の位置(指示線の先から見た角度・距離)をそのまま使う
