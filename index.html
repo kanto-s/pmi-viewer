@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v892</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v893</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36498,7 +36498,12 @@ pmi._lineFarPoint = null;
   function userDimShiftOf(pmi) {
     if (!pmi || pmi.category !== 'dimension') return null;
     userDimShiftEnsure();
-    return userDimShifts.size ? (userDimShifts.get(String(pmi.id)) || null) : null;
+    const u = userDimShifts.size ? (userDimShifts.get(String(pmi.id)) || null) : null;
+    if (!u) return null;
+    // v893: 「寸法線・寸法補助線はずっと同じ面に」。前の版で覚えた動かした量に、今の寸法補助線の向き以外の成分(寸法の面から外れる分)が
+    //  含まれていても使わない(寸法補助線の向きの成分だけ使う)
+    try { const ed = dimExtDir3(pmi); if (ed) { const k = u[0] * ed[0] + u[1] * ed[1] + u[2] * ed[2]; return Math.abs(k) > 1e-9 ? [ed[0] * k, ed[1] * k, ed[2] * k] : null; } } catch (e) { /* そのまま */ }
+    return u;
   }
   // 寸法補助線の向き(寸法線の側へ向かう単位ベクトル)。無ければ null
   function dimExtDir3(pmi) {
@@ -37144,6 +37149,20 @@ pmi._lineFarPoint = null;
       if (l3 > 1e-9) { const sinA = Math.hypot(dl.y * d[2] - dl.z * d[1], dl.z * d[0] - dl.x * d[2], dl.x * d[1] - dl.y * d[0]) / l3; edgeOn = sinA < (shownPrev ? 0.25 : 0.32); }
     } catch (e) { edgeOn = true; }
     if(edgeOn && !saAll && L<(shownPrev?0.7:2)) return null;
+    // v893: 「本来は平面にあるはずなので、側面からは寸法線・寸法補助線も見えないはず」。寸法の面(寸法線と寸法補助線を含む面)を
+    //  真横から見る向きでは、部品の選択中・一斉表示でも寸法を出さない(境目で出たり消えたりしないよう緩衝地帯を設ける)
+    try {
+      if (info.exts && info.exts.length) {
+        const e0 = info.exts[0], ev = [e0.side[0] - e0.feature[0], e0.side[1] - e0.feature[1], e0.side[2] - e0.feature[2]];
+        const dv = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]];
+        const nn = [dv[1] * ev[2] - dv[2] * ev[1], dv[2] * ev[0] - dv[0] * ev[2], dv[0] * ev[1] - dv[1] * ev[0]], nl = Math.hypot(nn[0], nn[1], nn[2]);
+        if (nl > 1e-9) {
+          const dl2 = rotateVecByQuat({ x: VIEW_DIR[0], y: VIEW_DIR[1], z: VIEW_DIR[2] }, quatConjugate(sceneRotation));
+          const f = Math.abs(dl2.x * nn[0] + dl2.y * nn[1] + dl2.z * nn[2]) / nl;
+          if (f < (shownPrev ? 0.17 : 0.25)) return null;
+        }
+      }
+    } catch (e) { /* そのまま */ }
     if(edgeOn && saAll && L<6) return null; // v761: 寸法線を軸の向きから見ていて(寸法線が点に潰れて)読めない寸法は、一斉表示・部品の選択中でも出さない(親アセンブリの表示に合わせる)
     const exts=[];
     for(const e of info.exts){
@@ -43356,7 +43375,14 @@ pmi._lineFarPoint = null;
           if (pl0 && pl0.ref) {
             const od0 = v3.norm(v3.cross(pl0.n, p.axis)), rel = v3.sub(pl0.ref.m, p.c0);
             let dd = v3.dot(rel, od0); const od = dd >= 0 ? od0 : od0.map((x) => -x); dd = Math.abs(dd);
-            if (dd > p.rOut + TXT * 0.8) best = { od, D: dd, score: 0, ref: true, over: pl0.ref.over };
+            // v893: 同じ面・同じ側にそろえたうえで、寸法線はほかの部品にかからない、配管にいちばん近い段に置く
+            //  (STEPの寸法の寸法線の位置まで離すと、寸法補助線がほかの配管を横切って、上から見たときに寸法が出なかった)
+            const Ds = [0, 1, 2, 3, 4, 5].map((st) => D0 + st * TXT * 2.4); if (dd > p.rOut + TXT * 0.8) Ds.push(dd); Ds.sort((x, y) => x - y);
+            for (let step = 0; step < Ds.length; step++) {
+              const D = Ds[step], b2 = blockedAt(od, D, pl0.n), score = b2 * 10 + step * 3;
+              if (!best || score < best.score) best = { od, D, score, ref: true, over: pl0.ref.over };
+              if (b2 === 0) break;
+            }
           }
         }
         if (!best) for (const pl of c.pls) { // v890: 候補の面(STEPの寸法と同じ面が見つかったときは、その1つだけ)
