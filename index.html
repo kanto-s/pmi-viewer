@@ -1195,7 +1195,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     <span class="rb-sep" aria-hidden="true"></span>
     <div class="rb-cluster">
       <button id="showAllAtOnceBtn" class="btn btn-ghost-label" title="角度による自動的な非表示(遮蔽・正面/側面の振り分け・注記4個まで等の制限)をすべて無視して、今表示できるPMIを一斉に表示する">PMIを一斉表示</button>
-      <div class="sa-mode-seg" id="saModeSeg" hidden role="group" aria-label="一斉表示で出すPMI(組み合わせ自由)"><button type="button" data-c="note" title="注記を出す/出さない(他と組み合わせられます)">注記</button><button type="button" data-c="weld" title="溶接記号を出す/出さない(他と組み合わせられます)">溶接記号</button><button type="button" data-c="dimension" title="寸法を出す/出さない(他と組み合わせられます)">寸法</button><button type="button" data-c="all" class="sa-all" title="すべて出す">すべて</button></div><div class="chip-row" id="chipRow"></div>
+      <div class="sa-mode-seg" id="saModeSeg" hidden role="group" aria-label="一斉表示で出すPMI(組み合わせ自由)"><button type="button" data-c="note" title="注記を出す/出さない(他と組み合わせられます。すべて外すとモデルだけ表示)">注記</button><button type="button" data-c="weld" title="溶接記号を出す/出さない(他と組み合わせられます。すべて外すとモデルだけ表示)">溶接記号</button><button type="button" data-c="dimension" title="寸法を出す/出さない(他と組み合わせられます。すべて外すとモデルだけ表示)">寸法</button><button type="button" data-c="all" class="sa-all" title="すべて出す">すべて</button></div><div class="chip-row" id="chipRow"></div>
     </div>
     <span class="rb-sep" aria-hidden="true"></span>
     <button id="pmiListBtn" class="btn btn-accent">PMI一覧を開く</button>
@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v893</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v894</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17740,7 +17740,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   }
   function saApplyMode(m, relayout) {
     const st = saModeCats(m);
-    if (!st.note && !st.weld && !st.dimension) { st.note = true; st.weld = true; }
+    // v894: 注記・溶接記号・寸法をすべて外して、モデルの形状だけを見られるようにする(以前は少なくとも1つは出していた)
     window.__saMode = st;
     window.__saGrowZ = 0; // v792
     const hasSym = st.note || st.weld, hasDim = st.dimension;
@@ -17778,7 +17778,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (c === 'all') nx = { note: true, weld: true, dimension: true };
     // v794: 「注記と溶接記号の組み合わせができない」。自動で分けて出したあとも、ボタンは出す/出さないの切り替え(組み合わせ自由)にする。
     //  自分で組み合わせを選んだら、もう自動では分けない(一斉表示を押し直すまで)
-    else { nx = Object.assign({}, cur); nx[c] = !nx[c]; if (!nx.note && !nx.weld && !nx.dimension) return; } // 全部消すことはしない
+    else { nx = Object.assign({}, cur); nx[c] = !nx[c]; } // v894: 全部外してPMIを出さない(モデルだけ)こともできる
     saApplyMode(nx, true);
   });
   document.getElementById('showAllAtOnceBtn').addEventListener('click', (e) => {
@@ -17829,7 +17829,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     //  すぐ周りに並べられ、指示線が短くなり寸法にかからない)。解除したら、押す前の表示に戻す
     try {
       if (showAllAtOnce) { window.__saCatSave = saCatState(); saApplyMode(window.__saMode || 'sym', false); }
-      else { if (window.__saCatSave) saSetCats(window.__saCatSave); window.__saCatSave = null; }
+      else { if (window.__saCatSave) saSetCats(window.__saCatSave); window.__saCatSave = null; const mm = window.__saMode; if (mm && typeof mm === 'object' && !mm.note && !mm.weld && !mm.dimension) window.__saMode = null; } // v894: 何も出さないまま解除したら、次に一斉表示を押したときははじめの組み合わせに戻す
       const seg = document.getElementById('saModeSeg'); if (seg) seg.hidden = !showAllAtOnce;
     } catch (e6) { console.warn('saMode', e6); }
     e.currentTarget.textContent = showAllAtOnce ? 'PMIを一斉表示(解除)' : 'PMIを一斉表示';
@@ -18991,7 +18991,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         }
         // v793: 一斉表示中に上の種類ボタン(寸法・注記・溶接記号)で切り替えたときも、一斉表示の切り替えボタンと状態をそろえて並べ直す
         //  (そろえていなかったため、あとで「寸法」ボタンや自動の分け出しが古い状態で寸法を出し直し、寸法を消せなくなっていた)
-        if (showAllAtOnce && !window.__saApplying) { try { const st = saCatState(); window.__saSplitOn = true; window.__saUserCombo = true; if (st.note || st.weld || st.dimension) saApplyMode(st, true); else saApplyMode(window.__saMode || 'sym', true); } catch (e7) { /* そのまま */ } }
+        if (showAllAtOnce && !window.__saApplying) { try { const st = saCatState(); window.__saSplitOn = true; window.__saUserCombo = true; saApplyMode(st, true); } catch (e7) { /* そのまま */ } }
       });
       chipRow.appendChild(label);
       // v421: PMIだけを入れ替えたときは、カテゴリの表示・非表示の状態を引き継ぐ
