@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v888</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v889</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -36545,10 +36545,13 @@ pmi._lineFarPoint = null;
       return dimArrZq;
     } catch (e) { return dimArrZq; }
   }
+  // v889: 部品ごとの外形の箱(選んだ部品に重なる部品を探すため)。モデルの三角形が変わったら作り直す
+  let _leafBoxCache = null;
+  function leafBoxCacheFor(T) { if (!_leafBoxCache || _leafBoxCache.T !== T) _leafBoxCache = { T, m: new Map() }; return _leafBoxCache.m; }
   function dimArrangeEnsure0(T) {
     const dims = pmiList.filter((p) => p && p.category === 'dimension' && !p._counterboreHidden && p._dimArrowLinePoints && p._dimArrowLinePoints.length === 2);
     const vis = dims.filter((p) => { try { return isCategoryVisible(p); } catch (e) { return true; } });
-    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',') + '|' + dimensionTagScale().toFixed(3); // v862: 拡大率では並べ直さない
+    const key = T.length + '|' + (occNodes ? occNodes.length : 0) + '|' + vis.map((p) => p.id).join(',') + '|' + dimensionTagScale().toFixed(3) + '|' + (occSelected >= 0 && occIsLeafPart(occSelected) ? occSelected : -1); // v862 / v889: 選んでいる部品: 拡大率では並べ直さない
     if (key === dimArrKey) return;
     dimArrKey = key;
     for (const p of dims) { p._arrShift = null; p._penBad = false; }
@@ -36557,6 +36560,7 @@ pmi._lineFarPoint = null;
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const diag = Math.max(100, (typeof boundsRadius === 'number' && boundsRadius > 0 ? boundsRadius * 2 : 1000));
     const recs = [];
+    const leafSelTop = (occSelected >= 0 && occIsLeafPart(occSelected) && occNodes[occSelected].triEnd > occNodes[occSelected].triStart) ? occSelected : -1; // v889
     // v859: 寸法を並べる基準のモデルは、最上位の下の組(全体図では「雑用水管」など系統全体)ではなく、寸法の部品が入っているサブアセンブリ
     //  (STEPファイル1つ分)にする。系統全体の外形を基準にすると、ほかの配管の外まで寸法が離れて寸法補助線が長すぎた
     const _kids = new Set(); try { for (const o of occNodes) if (o && o.parent >= 0) _kids.add(o.parent); } catch (e) { /* そのまま */ }
@@ -36571,10 +36575,14 @@ pmi._lineFarPoint = null;
       return topI;
     };
     for (const p of vis) {
-      if (p._cutLeaf != null || p._elbowX) continue; // ビューアが作った寸法(部品を選んだとき用)は、作ったときの位置のまま
+      // v889: 「個別の部品の寸法表示を、親アセンブリ・サブアセンブリ(STEPに入っている寸法)と同じ表示方法に」。ビューアが作った寸法
+      //  (カッティングリスト・エルボ・JISの寸法表。部品を選んだとき用)も、STEPの寸法と同じく、モデルの外形から同じ間隔をあけた段に並べる
       // v850: 直径の寸法でも、寸法補助線2本で外径・内径を測る書き方(配管の端の φ48.6・φ41.6 など)は長さの寸法と同じく並べる
       //  (小さい径を内側・大きい径を外側に、モデルの外へ等間隔に)。円に直接矢印を当てる書き方(寸法補助線が無い)は並べない
       let isDia = false; try { const kk = classifyDimensionSubtype(dimSubtypeName(p)).key || ''; if (/radius/.test(kk)) continue; isDia = /diameter/.test(kk); } catch (e) { /* 長さの寸法として扱う */ }
+      // v889: ビューアが作った直径の寸法(配管の端の外径など)は、作ったときの位置(その部品の端のすぐ外)のまま。サブアセンブリの形の外へ並べると、
+      //  同じ軸に積み重なったほかの部品(弁・エルボなど)の先まで離れてしまうため
+      if (isDia && (p._cutLeaf != null || p._elbowX)) continue;
       const info = jisDimExtensionInfo3D(p);
       if (!info || !info.exts || info.exts.length !== 2) continue;
       const A = p._dimArrowLinePoints[0], B = p._dimArrowLinePoints[1];
@@ -36590,7 +36598,15 @@ pmi._lineFarPoint = null;
       let top2 = top;
       if (top2 < 0) { try { const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) top2 = topAsmOf(+mm[1]); } catch (e) { /* 近いモデルで */ } }
       if (top2 < 0) { try { const mid = [(F[0][0] + F[1][0]) / 2, (F[0][1] + F[1][1]) / 2, (F[0][2] + F[1][2]) / 2]; const nt = nearestTriangle(T, mid); if (nt && leafOfTri) top2 = topAsmOf(leafOfTri[nt.t]); } catch (e) { top2 = -1; } }
-      { let seed = own; const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) { seed = [+mm[1], -1]; top2 = topAsmOf(+mm[1]); } top2 = subAsmOf(top2, seed); } // サブアセンブリのSTEPの寸法は、そのSTEPのサブアセンブリで // v859
+      { let seed = own; const mm = /^sub:([^:]+):/.exec(String(p.id)); if (mm && occNodes[+mm[1]]) { seed = [+mm[1], -1]; top2 = topAsmOf(+mm[1]); }
+        // v889: ビューアが作った寸法は、その寸法の部品(配管・エルボなど)が入っているサブアセンブリを基準にする(寸法補助線の起点が近くのほかの系統の配管に乗って、そちらの外へ置かれていた)
+        const genLeaf = p._cutLeaf != null ? p._cutLeaf : (p._elbowX && p._elbowLeaf != null ? p._elbowLeaf : -1);
+        if (genLeaf >= 0 && occNodes[genLeaf]) { seed = [genLeaf, -1]; top2 = topAsmOf(genLeaf); }
+        top2 = subAsmOf(top2, seed);
+        // v889: 部品(配管など)を選んでいるときは、その部品の寸法(ビューアが作った寸法・その部品だけを測るSTEPの寸法)を、
+        //  サブアセンブリ・親アセンブリの寸法と同じ決まり(外形から一定の間隔・短い寸法を内側・等間隔の段)で、選んだ部品の外形を基準に並べる
+        //  (サブアセンブリ全体の外形を基準にすると、隣の弁・フランジの先まで離れて寸法補助線が長くなっていた)。ほかのモデルを貫通する位置は外側へずらす(clearAt)
+        if (leafSelTop >= 0 && (genLeaf === leafSelTop || own[0] === leafSelTop || own[1] === leafSelTop)) top2 = leafSelTop; } // サブアセンブリのSTEPの寸法は、そのSTEPのサブアセンブリで // v859
       recs.push({ p, isDia, info, A, B, u, e, w, wc: dot(A, w), F, own, top: top2, a0: Math.min(dot(F[0], u), dot(F[1], u)), a1: Math.max(dot(F[0], u), dot(F[1], u)), fMax: Math.max(dot(F[0], e), dot(F[1], e)), cur: dot(A, e) });
     }
     // v859: 寸法を置く間隔・同じ面とみなす幅は、開いたファイル全体ではなく、その寸法のモデル(サブアセンブリ)の大きさで決める
@@ -36616,15 +36632,37 @@ pmi._lineFarPoint = null;
     }
     // モデルの外形(寸法の範囲・面の近くで、寸法補助線の向きに一番外側)
     const triRangeOf = (top) => { if (top >= 0 && occNodes[top] && occNodes[top].triEnd > occNodes[top].triStart) return [occNodes[top].triStart, occNodes[top].triEnd]; return [0, Math.floor(T.length / 9)]; };
+    // v889: 部品を選んでいるときは、その部品と、測る範囲の中で部品に重なっている形(差し込んだフランジ・継手など)の外側を基準にする。
+    //  測る範囲の外にある隣の部品(弁・エルボなど)は、寸法線にかからないので基準にしない(貫通するときは clearAt で外へずらす)
+    //  (同じサブアセンブリでも、平行に走る別の配管・離れた弁の外まで寸法が離れないよう、選んだ部品と外形の箱が重なる部品だけを見る)
+    let leafNearRanges = null;
+    if (leafSelTop >= 0) {
+      try {
+        const bbOf = (i) => { const c = leafBoxCacheFor(T); if (c.has(i)) return c.get(i); const nd = occNodes[i]; let b = null; if (nd && nd.triEnd > nd.triStart) { b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; const st = Math.max(1, Math.floor((nd.triEnd - nd.triStart) / 4000)); for (let t = nd.triStart; t < nd.triEnd; t += st) for (let k = 0; k < 9; k++) { const v = T[t * 9 + k], a = k % 3; if (v < b[a]) b[a] = v; if (v > b[a + 3]) b[a + 3] = v; } } c.set(i, b); return b; };
+        const L = bbOf(leafSelTop), gp = 2;
+        if (L) {
+          leafNearRanges = [];
+          for (let i = 0; i < occNodes.length; i++) {
+            const nd = occNodes[i]; if (!nd || nd.childCount !== 0 || !(nd.triEnd > nd.triStart)) continue;
+            const b = i === leafSelTop ? L : bbOf(i); if (!b) continue;
+            if (b[0] > L[3] + gp || b[3] < L[0] - gp || b[1] > L[4] + gp || b[4] < L[1] - gp || b[2] > L[5] + gp || b[5] < L[2] - gp) continue;
+            leafNearRanges.push([nd.triStart, nd.triEnd]);
+          }
+        }
+      } catch (e) { leafNearRanges = null; }
+    }
     const extent = (g, a0, a1) => {
-      const [t0, t1] = triRangeOf(g.top), nT = t1 - t0, st = Math.max(1, Math.floor(nT / 40000));
-      const band = Math.min(diag * 0.1, Math.max(30, diagOf(g.top) * 0.15)), m = diag * 0.005, su = g.u, se = g.e, sw = g.w; // v860: 寸法の面の近く(そのモデルの大きさの15%)
+      const lf = leafSelTop >= 0 && g.top === leafSelTop && leafNearRanges && leafNearRanges.length;
+      const ranges = lf ? leafNearRanges : [triRangeOf(g.top)];
+      const band = lf ? Math.max(30, diagOf(leafSelTop) * 0.25) : Math.min(diag * 0.1, Math.max(30, diagOf(g.top) * 0.15)), m = lf ? -Math.min(3, (a1 - a0) * 0.05) : diag * 0.005, su = g.u, se = g.e, sw = g.w; // v860: 寸法の面の近く(そのモデルの大きさの15%)
       let E = -Infinity;
+      for (const [t0, t1] of ranges) { const nT = t1 - t0, st = Math.max(1, Math.floor(nT / 40000));
       for (let t = t0; t < t1; t += st) for (let k = 0; k < 3; k++) {
         const i = t * 9 + k * 3, v = [T[i], T[i + 1], T[i + 2]], a = dot(v, su);
         if (a < a0 - m || a > a1 + m) continue;
         if (Math.abs(dot(v, sw) - g.wc) > band) continue;
         const c = dot(v, se); if (c > E) E = c;
+      }
       }
       return E;
     };
