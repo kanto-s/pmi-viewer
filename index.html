@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v896</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v897</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11508,21 +11508,22 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   //  寸法線(とその延長)に沿って動かせるようにする(PMI一覧の「表示位置」の調整と同じ仕組み。「位置リセット」で元に戻る)。
   //  ボタンは増やさない。選んでいない寸法の上のドラッグは、これまでどおりモデルの回転(タッチでは寸法なぞり)
   let dimDirect = null; // { id, pid, x, y, moved }
-  function dimDirectDragHit(cx, cy) {
+  function dimDirectDragHit(cx, cy, touch) {
     if (editPosMode || !selectedId) return null;
     const p = pmiList.find((q) => q.id === selectedId);
     if (!p || p.category !== 'dimension' || !isCategoryVisible(p)) return null;
     const el = markerEls.get(p.id); if (!el || el.style.display === 'none' || el.style.opacity === '0' || !el.offsetParent) return null;
     const tg = el.querySelector('.pmi-tag'); if (!tg) return null;
     const r = tg.getBoundingClientRect(); if (!(r.width > 0)) return null;
-    if (cx >= r.left - 8 && cx <= r.right + 8 && cy >= r.top - 8 && cy <= r.bottom + 8) return p;
+    const mg = touch ? 24 : 8; // v897: 指で選んだ寸法をつかみやすいよう、タッチでは数値のまわりを広めにする
+    if (cx >= r.left - mg && cx <= r.right + mg && cy >= r.top - mg && cy <= r.bottom + mg) return p;
     // v861: 「寸法線が動かない」。数値だけでなく、選んだ寸法の寸法線(の近く)をつかんでも動かせるようにする
     try {
       const P = dimPtsSA(p), cr = cvRect(); if (!P || P.length !== 2 || !lastMVP || !dimExtDir3(p)) return null;
       const a = project(lastMVP, P[0]), b = project(lastMVP, P[1]); if (!a || !b) return null;
       const x = cx - cr.left, y = cy - cr.top, dx = b.x - a.x, dy = b.y - a.y, ll = dx * dx + dy * dy; if (ll < 1) return null;
       const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / ll));
-      return Math.hypot(a.x + dx * t - x, a.y + dy * t - y) <= 10 ? p : null;
+      return Math.hypot(a.x + dx * t - x, a.y + dy * t - y) <= (touch ? 20 : 10) ? p : null;
     } catch (e) { return null; }
   }
   function dimDirectMove(p, dxPix, dyPix) {
@@ -11587,7 +11588,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   });
   canvas.addEventListener('pointerdown', (e) => {
     if (!dimDirect && pointers.size === 0 && (e.pointerType !== 'mouse' || e.button === 0)) {
-      const dp = dimDirectDragHit(e.clientX, e.clientY);
+      const dp = dimDirectDragHit(e.clientX, e.clientY, e.pointerType !== 'mouse');
       if (dp) {
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* そのまま */ }
         dimDirect = { id: dp.id, pid: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false };
@@ -11635,6 +11636,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // 一番近い寸法値を拡大表示する。
     if (dimScrubActive && e.pointerId === dimScrubPointerId) {
       pointers.set(e.pointerId, cur);
+      if (tapCandidate && Math.hypot(cur.x - tapCandidate.startX, cur.y - tapCandidate.startY) > 10) tapCandidate.moved = true; // v897
       updateDimScrub(cur.x, cur.y);
       e.preventDefault();
       return;
@@ -11684,7 +11686,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (dimDirect && e.pointerId === dimDirect.pid) { // v830
       const dd = dimDirect; dimDirect = null;
       if (canvas._dimGrab) canvas.style.cursor = 'grab';
-      if (!dd.moved) handleTap(e.clientX, e.clientY);
+      if (!dd.moved) { if (e.pointerType !== 'mouse') touchTap(e.clientX, e.clientY); else handleTap(e.clientX, e.clientY); }
       else if (!window.__dimDirectToldOnce) { window.__dimDirectToldOnce = true; try { showToast('寸法を動かしました(PMI一覧の「位置リセット」で元に戻せます)'); } catch (err) { /* そのまま */ } }
       return;
     }
@@ -11693,7 +11695,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (e.pointerId === mousePanPointerId) mousePanPointerId = null;
     if (pointers.size === 0 && tapCandidate && !tapCandidate.multi && !tapCandidate.moved) {
       const dt = (performance.now ? performance.now() : Date.now()) - tapCandidate.startTime;
-      if (dt < 500) handleTap(e.clientX, e.clientY);
+      if (dt < 500) { if (e.pointerType !== 'mouse') touchTap(e.clientX, e.clientY); else handleTap(e.clientX, e.clientY); }
     }
     if (pointers.size === 0) tapCandidate = null;
   }
@@ -12118,6 +12120,26 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     t = Math.max(0, Math.min(1, t));
     const cx = ax + dx * t, cy = ay + dy * t;
     return Math.hypot(px - cx, py - cy);
+  }
+  // v897: タッチ(iPadなど)のタップ。指は太く寸法値の文字は小さいので、指の下(TOUCH_DIM_TAP_PX以内)に寸法値があれば、それを選ぶ。
+  //  寸法値が無ければ、これまでどおり(照合番号・注記・溶接記号・モデルの選択)
+  const TOUCH_DIM_TAP_PX = 26;
+  let touchDimSelAt = 0;
+  function touchTap(clientX, clientY) {
+    let id = null;
+    try { id = findNearestDimension(clientX, clientY, TOUCH_DIM_TAP_PX); } catch (e) { id = null; }
+    if (id) {
+      // 番号・記号の文字の上を押したときは、そちらを優先する(寸法値と重なっていない番号・記号が選べなくならないように)
+      let onTag = false;
+      for (const pmi of pmiList) {
+        if (pmi.category === 'dimension' || !isCategoryVisible(pmi)) continue;
+        const el = markerEls.get(pmi.id); if (!el || el.style.display === 'none' || el.style.visibility === 'hidden' || !el.offsetParent) continue;
+        const tg = el.querySelector('.pmi-tag'); if (!tg) continue;
+        const r = tg.getBoundingClientRect(); if (r.width > 0 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) { onTag = true; break; }
+      }
+      if (!onTag) { touchDimSelAt = performance.now(); selectPmi(id); try { setHoverDim(id); } catch (e) { /* そのまま */ } return; }
+    }
+    handleTap(clientX, clientY);
   }
   function handleTap(clientX, clientY) {
     const rect = cvRect();
@@ -36096,7 +36118,8 @@ pmi._lineFarPoint = null;
     if (dimScrubTimer) { clearTimeout(dimScrubTimer); dimScrubTimer = null; }
     dimScrubActive = true;
     dimScrubPointerId = pointerId;
-    if (tapCandidate) tapCandidate.moved = true; // なぞりはタップ選択にしない
+    // v897: 「iPadで寸法を選ぶのに一苦労」。寸法値の近くに指を置くとすぐ「寸法なぞり」になり、そのままタップ扱いをやめていたため、
+    //  寸法値をタップしても選べなかった。指をほとんど動かさずに離したとき(タップ)は、なぞりでも寸法を選ぶ(動かしたときだけなぞり)
     try { if (navigator.vibrate) navigator.vibrate(12); } catch (err) { /* 振動できない端末は無視 */ }
     updateDimScrub(x, y);
   }
@@ -36147,7 +36170,7 @@ pmi._lineFarPoint = null;
     if (e.pointerType === 'mouse' || !dimTapStart) return;
     const moved = Math.hypot(e.clientX - dimTapStart.x, e.clientY - dimTapStart.y);
     dimTapStart = null;
-    if (moved < 8 && !dimScrubJustEnded()) {
+    if (moved < 8 && !dimScrubJustEnded() && performance.now() - touchDimSelAt > 400) { // v897: タップで寸法を選んだ直後は、照準の先の別の寸法を拡大しない
       const pr = dimTouchProbe(e.clientX, e.clientY);
       setHoverDim(findNearestDimension(pr.x, pr.y, DIM_SCRUB_RADIUS_PX));
     }
