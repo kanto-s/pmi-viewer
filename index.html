@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v895</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v896</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11542,7 +11542,19 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
             //  寸法補助線の向きの動きに写して、寸法線ごと寸法の面の中だけで動かす(画面に平行な面での移動にはしない)
             {
               const vv = vx * vx + vy * vy;
-              const al = 0, be = Math.abs(det) > 0.15 * Math.hypot(vx, vy) ? (wx * dyPix - wy * dxPix) / det : (dxPix * vx + dyPix * vy) / vv; // 画面の動き = al*(寸法線の向き) + be*(1mmの動き)
+              const detOk = Math.abs(det) > 0.15 * Math.hypot(vx, vy);
+              const al = detOk && wl > 4 ? (dxPix * vy - dyPix * vx) / det : 0, be = detOk ? (wx * dyPix - wy * dxPix) / det : (dxPix * vx + dyPix * vy) / vv; // 画面の動き = al*(寸法線の向き) + be*(1mmの動き)
+              // v896: 寸法線に沿った向きの動き(左右)は、寸法値だけを寸法線(とその延長)の上ですべらせる(寸法線・寸法補助線は動かさない)
+              if (al) {
+                const L3 = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]);
+                if (L3 > 1e-9) {
+                  userDimAlongEnsure();
+                  const id = String(p.id), cur = userDimAlong.get(id) || 0;
+                  const nv = Math.max(-1.5 * L3, Math.min(1.5 * L3, cur + al * L3 / wl)); // 寸法線の外へは、寸法線の長さの1.5倍まで
+                  if (Math.abs(nv) > 1e-9) userDimAlong.set(id, nv); else userDimAlong.delete(id);
+                  userDimAlongSave();
+                }
+              }
               if (be) {
                 userDimShiftEnsure();
                 const id = String(p.id), u = userDimShifts.get(id) || [0, 0, 0];
@@ -11552,7 +11564,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
               }
               // v861: 「寸法線が動かない」。ななめに動かすと、寸法線に沿った分は数値だけが寸法線の上をすべり、寸法線は少ししか動かなかった。
               //  寸法補助線のある寸法は、ドラッグした分を寸法線ごと(寸法線・数値・矢印・寸法補助線の長さ)の平行移動にあて、数値は寸法線の中央のまま
-              void al; try { rebuildPmiLineBuffer(p); } catch (err) {} lastDeclutterStateKey = null; showAllLockKey = null; markRenderActive(400); return;
+              try { rebuildPmiLineBuffer(p); } catch (err) {} lastDeclutterStateKey = null; showAllLockKey = null; markRenderActive(400); return;
             }
           }
         }
@@ -18224,8 +18236,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
 
   document.getElementById('resetPosBtn').addEventListener('click', () => {
     userDimShiftEnsure(); // v858: ずらした寸法も元に戻す
-    if (posOffsets.size === 0 && lineEndOffsets.size === 0 && userDimShifts.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
-    userDimShifts = new Map(); userDimShiftSave();
+    userDimAlongEnsure(); // v896: 寸法線に沿って動かした寸法値も元に戻す
+    if (posOffsets.size === 0 && lineEndOffsets.size === 0 && userDimShifts.size === 0 && userDimAlong.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
+    userDimShifts = new Map(); userDimShiftSave(); userDimAlong = new Map(); userDimAlongSave();
     posOffsets = planeSafeOffsets(new Map()); // v892
     lineEndOffsets = new Map();
     for (const pmi of pmiList) rebuildPmiLineBuffer(pmi);
@@ -36498,6 +36511,24 @@ pmi._lineFarPoint = null;
   function userDimShiftSave() {
     try { if (!userDimShiftKey) return; if (!userDimShifts.size) { localStorage.removeItem(userDimShiftKey); return; } const o = {}; for (const [id, v] of userDimShifts) o[id] = v; localStorage.setItem(userDimShiftKey, JSON.stringify(o)); } catch (e) { /* 覚えられなくてもよい */ }
   }
+  // v896: 「寸法値の位置を左右方向(寸法線に沿った向き)にも手で動かしたい」。寸法線に沿って動かした量(寸法線の始点→終点の向きのmm)を
+  //  寸法ごとにブラウザに覚える(上下方向の userDimShifts と同じく、ファイルごと・「位置リセット」で元に戻る)。自動では動かさない
+  let userDimAlong = new Map(), userDimAlongKey = null;
+  function userDimAlongEnsure() {
+    let k = null; try { k = 'pmiViewer.dimAlong:' + savedViewFileKey(); } catch (e) { k = null; }
+    if (k === userDimAlongKey) return;
+    userDimAlongKey = k; userDimAlong = new Map();
+    try { const o = k && JSON.parse(localStorage.getItem(k) || 'null'); if (o && typeof o === 'object') for (const id in o) if (Number.isFinite(o[id])) userDimAlong.set(id, o[id]); } catch (e) { /* そのまま */ }
+  }
+  function userDimAlongSave() {
+    try { if (!userDimAlongKey) return; if (!userDimAlong.size) { localStorage.removeItem(userDimAlongKey); return; } const o = {}; for (const [id, v] of userDimAlong) o[id] = v; localStorage.setItem(userDimAlongKey, JSON.stringify(o)); } catch (e) { /* 覚えられなくてもよい */ }
+  }
+  function userDimAlongOf(pmi) {
+    if (!pmi || pmi.category !== 'dimension') return 0;
+    userDimAlongEnsure();
+    const v = userDimAlong.size ? userDimAlong.get(String(pmi.id)) : null;
+    return Number.isFinite(v) ? v : 0;
+  }
   function userDimShiftOf(pmi) {
     if (!pmi || pmi.category !== 'dimension') return null;
     userDimShiftEnsure();
@@ -37162,11 +37193,11 @@ pmi._lineFarPoint = null;
         if (nl > 1e-9) {
           const dl2 = rotateVecByQuat({ x: VIEW_DIR[0], y: VIEW_DIR[1], z: VIEW_DIR[2] }, quatConjugate(sceneRotation));
           const f = Math.abs(dl2.x * nn[0] + dl2.y * nn[1] + dl2.z * nn[2]) / nl;
-          if (f < (shownPrev ? 0.17 : 0.25)) return null;
+          if (!showAllAtOnce && f < (shownPrev ? 0.17 : 0.25)) return null; // v896: 「一斉表示はどの角度・縮尺でも寸法を消さない」。一斉表示中は、寸法の面を真横から見る向きでも出す
         }
       }
     } catch (e) { /* そのまま */ }
-    if(edgeOn && saAll && L<6) return null; // v761: 寸法線を軸の向きから見ていて(寸法線が点に潰れて)読めない寸法は、一斉表示・部品の選択中でも出さない(親アセンブリの表示に合わせる)
+    if(edgeOn && saAll && !showAllAtOnce && L<6) return null; // v896: 一斉表示中は、寸法線を軸の向きから見る向きでも消さない // v761: 寸法線を軸の向きから見ていて(寸法線が点に潰れて)読めない寸法は、一斉表示・部品の選択中でも出さない(親アセンブリの表示に合わせる)
     const exts=[];
     for(const e of info.exts){
       const s=project(mvp,sh?[e.side[0]+sh[0],e.side[1]+sh[1],e.side[2]+sh[2]]:e.side), f=project(mvp,e.feature);
@@ -37500,7 +37531,7 @@ pmi._lineFarPoint = null;
       if (!isHoldCat(pmi)) continue;
       const recent = pmi._dimChangedAt != null && now - pmi._dimChangedAt < DIM_HOLD_MS && isCategoryVisible(pmi);
       pmi._dimHoldShow = recent && pmi._dimShownState === true;
-      pmi._dimHoldHide = recent && pmi._dimShownState === false && pmi.id !== selectedId;
+      pmi._dimHoldHide = recent && pmi._dimShownState === false && pmi.id !== selectedId && !(showAllAtOnce && pmi.category === 'dimension'); // v896
       if (pmi.category === 'weld' && (pmi._dimHoldShow || pmi._dimHoldHide)) weldHoldActive = true;
     }
     // 溶接記号の保持が切れたら、表示・非表示の判定をやり直す(視点が止まっていても反映する)
@@ -38854,6 +38885,7 @@ pmi._lineFarPoint = null;
             } catch (e) { /* そのまま */ }
           }
           dimPenShift(pmi); // v821: 3次元でほかの部品を貫通するかを先に調べる
+          if (showAllAtOnce) { overModel = false; if (pmi._dimHoldHide) pmi._dimHoldHide = false; } // v896: 一斉表示中は、見る角度・縮尺で寸法を消さない(ほかのモデルの上を通る向き・切り替え直後の保持も対象外)
           if (pmi._markerOccluded || diamHide || allSegHidden || pmi._dimThinHidden || !jisG || overModel || pmi._penBad || (pmi._dimHoldHide && !pmi._ghost)) {
             if (jisG && !pmi._dimHoldHide && (pmi._ghost || canGhostPmi(pmi))) {
               makePmiGhost(pmi); // v510: 消える寸法も、フェードアウトが終わるまでは描く
@@ -41299,8 +41331,20 @@ pmi._lineFarPoint = null;
                   const up = base ? project(mvp, [base[0] + userOff.x, base[1] + userOff.y, base[2] + userOff.z]) : null;
                   if (up) { const tt = ((up.x - p0.x) * dx + (up.y - p0.y) * dy) / (rawLineLen * rawLineLen); if (isFinite(tt)) tAlong = Math.max(-3, Math.min(4, tt)); }
                 }
+                // v896: 手で寸法線に沿って(左右に)動かした寸法値は、寸法線の中央からその分だけずらした位置(寸法線の延長の上も可)に置く
+                const uAl = userDimAlongOf(pmi);
+                if (uAl) {
+                  try {
+                    const A3 = pmi._dimArrowLinePoints;
+                    const Lb = Math.hypot(best[1][0] - best[0][0], best[1][1] - best[0][1], best[1][2] - best[0][2]);
+                    if (A3 && A3.length === 2 && Lb > 1e-9) {
+                      const sgn = ((best[1][0] - best[0][0]) * (A3[1][0] - A3[0][0]) + (best[1][1] - best[0][1]) * (A3[1][1] - A3[0][1]) + (best[1][2] - best[0][2]) * (A3[1][2] - A3[0][2])) < 0 ? -1 : 1;
+                      const tt = tAlong + sgn * uAl / Lb; if (isFinite(tt)) tAlong = Math.max(-3, Math.min(4, tt));
+                    }
+                  } catch (e) { /* そのまま */ }
+                }
                 markerLeft = p0.x + dx * tAlong + nX * off; markerTop = p0.y + dy * tAlong + nY * off; dimFixedNow = true;
-                if (userOff && (userOff.x || userOff.y || userOff.z)) { if (tAlong < 0 || tAlong > 1) { const end = tAlong < 0 ? p0 : p1; dimExtSegs.push({ x1: end.x, y1: end.y, x2: p0.x + dx * tAlong + (tAlong < 0 ? -1 : 1) * dx / rawLineLen * 12, y2: p0.y + dy * tAlong + (tAlong < 0 ? -1 : 1) * dy / rawLineLen * 12, sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi }); } }
+                if ((userOff && (userOff.x || userOff.y || userOff.z)) || uAl) { if (tAlong < 0 || tAlong > 1) { const end = tAlong < 0 ? p0 : p1; dimExtSegs.push({ x1: end.x, y1: end.y, x2: p0.x + dx * tAlong + (tAlong < 0 ? -1 : 1) * dx / rawLineLen * 12, y2: p0.y + dy * tAlong + (tAlong < 0 ? -1 : 1) * dy / rawLineLen * 12, sel: pmi.id === selectedId, op: pmiFadeAlpha(pmi), _pmi: pmi }); } }
                 else {
                 // v795: 「寸法値が左右に行ったり来たりすると、どこを示しているか分かりにくい」。寸法値はいつも同じ位置に置く。
                 //  並んだ寸法(直列寸法)の一番端の寸法だけ、隣に寸法が無い側(外側)へ寸法線を延ばして出してよい
