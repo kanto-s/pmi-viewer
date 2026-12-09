@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v887</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v888</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17212,9 +17212,17 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     }, 50);
   }
   function storeSavedViews(list) { try { localStorage.setItem(savedViewFileKey(), JSON.stringify(list)); return true; } catch (e) { showToast('保存できませんでした(ブラウザの保存容量が足りない可能性があります)', true); return false; } }
+  // v888: 「ビューを選んだあと回すとカクカク」。render() は最後に次のコマの描画を予約する(requestAnimationFrame)ため、
+  //  画像を撮るときなどに render() を直接呼ぶと、描画の予約の列が1本ずつ増え、そのあとずっと1コマに何回も描いていた
+  //  (ビューを1回選ぶと数十本に増え、回転が何倍も重くなっていた)。直接描くときは次のコマの予約をしない
+  function renderOnce() {
+    const raf = window.requestAnimationFrame;
+    window.requestAnimationFrame = () => 0;
+    try { render(); } finally { window.requestAnimationFrame = raf; }
+  }
   function captureViewImage(maxW) {
     try {
-      render();
+      markRenderActive(200); renderOnce();
       const W = canvas.width, H = canvas.height, k = Math.min(1, maxW / W);
       const c2 = document.createElement('canvas'); c2.width = Math.round(W * k); c2.height = Math.round(H * k);
       const g = c2.getContext('2d'); g.fillStyle = '#0d1b19'; g.fillRect(0, 0, c2.width, c2.height); g.drawImage(canvas, 0, 0, c2.width, c2.height);
@@ -17231,7 +17239,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       // v880: 描き直しを省いたコマ(変化が無い・置き場所の決め直しの途中)で写すと、モデルの絵が真っ黒になっていた。
       //  必ず描き直させ、写した絵が真っ黒なら次のコマでもう一度写す
       for (let tries = 0; tries < 40; tries++) {
-        markRenderActive(200); render();
+        markRenderActive(200); renderOnce();
         g.fillStyle = '#0d1b19'; g.fillRect(0, 0, c2.width, c2.height); g.drawImage(canvas, 0, 0, c2.width, c2.height);
         let black = false;
         try { const px = g.getImageData(2, Math.round(c2.height / 2), 1, 1).data; black = px[0] < 3 && px[1] < 3 && px[2] < 3; } catch (e) { black = false; }
@@ -17417,8 +17425,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   async function svSettle(minMs, maxMs) {
     const t0 = performance.now();
     for (;;) {
+      markRenderActive(200); // v888: 描くのはいつもの描画に任せる(ここで直接描くと描画の予約が増えていた)
       await new Promise((r) => requestAnimationFrame(() => r()));
-      try { render(); } catch (e) { /* そのまま */ }
       const el = performance.now() - t0;
       const busy = document.body.classList.contains('sa-pending') || document.body.classList.contains('sa-settling');
       if (el >= maxMs || (el >= minMs && !busy)) break;
@@ -17435,7 +17443,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         if (showAllAtOnce) { try { saApplyMode(st, true); } catch (e) { saSetCats(st); } } else saSetCats(st); // 一斉表示中は、種類ボタンと同じ手順で並べ直す
         setView(); markRenderActive(800);
         await svSettle(showAllAtOnce ? 500 : 250, showAllAtOnce ? 2500 : 900);
-        setView(); try { render(); } catch (e) { /* そのまま */ }
+        setView(); try { markRenderActive(200); renderOnce(); } catch (e) { /* そのまま */ }
         const img = await captureViewImageFull(maxW); if (img) out[cat] = img;
       }
     } finally {
@@ -17485,7 +17493,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   }
   async function goSavedView(v) {
     const tok = ++savedViewGoTok;
-    const alive = () => tok === savedViewGoTok;
+    // v888: 移っている途中で利用者がモデルを回し始めたら、そこでやめる(画角を合わせ直す処理が回す操作を引き戻してカクカクしていた)
+    const inputAt0 = lastUserViewInputAt;
+    const alive = () => tok === savedViewGoTok && lastUserViewInputAt === inputAt0;
     const apply = () => { sceneRotation = quatNormalize(v.r); sceneScale = v.s; sceneTranslation = { x: v.t.x, y: v.t.y, z: v.t.z || 0 }; if (showAllAtOnce) { window.__saAssign = null; perimMatchCache = null; perimMatchRel = null; perimMatchCacheLast = null; window.__saReframe = false; } lastOcclusionRotation = null; lastDeclutterStateKey = null; markRenderActive(800); };
     try {
       const wantShowAll = v.showAll != null ? !!v.showAll : !!showAllAtOnce;
