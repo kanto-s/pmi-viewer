@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v885</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v886</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17176,8 +17176,40 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         const old = Object.keys(localStorage).filter((x) => x.startsWith(pre));
         if (old.length) { let all = []; for (const o of old) { try { all = all.concat(JSON.parse(localStorage.getItem(o) || '[]') || []); } catch (e) { /* そのまま */ } } if (all.length) { localStorage.setItem(k, JSON.stringify(all)); for (const o of old) localStorage.removeItem(o); raw = localStorage.getItem(k); } }
       }
-      return JSON.parse(raw || '[]') || [];
+      const list = JSON.parse(raw || '[]') || [];
+      // v886: 画像(大きい)を一覧の記録から別の場所へ移す(一覧を読み書きするたびに大きな画像も読み書きして重かったため)
+      let moved = false;
+      for (const v of list) {
+        if (v && (v.img || v.imgs)) {
+          if (v.id == null) v.id = Date.now() + Math.floor(Math.random() * 1000);
+          if (svImgSet(v.id, { img: v.img || null, imgs: v.imgs || null })) { v.hasImg = !!v.img; delete v.img; delete v.imgs; moved = true; if (!v.thumb) svThumbLater(v.id); }
+        }
+      }
+      if (moved) { try { localStorage.setItem(k, JSON.stringify(list)); } catch (e) { /* そのまま */ } }
+      return list;
     } catch (e) { return []; }
+  }
+  // v886: 保存したビューの画像は、ビューごとに別の場所(pmiViewer.viewimg:<id>)に置く。一覧には小さな見本の画像(thumb)だけを持つ
+  function svImgKey(id) { return 'pmiViewer.viewimg:' + id; }
+  function svImgGet(id) { try { return JSON.parse(localStorage.getItem(svImgKey(id)) || 'null') || {}; } catch (e) { return {}; } }
+  function svImgSet(id, o) { try { localStorage.setItem(svImgKey(id), JSON.stringify(o)); return true; } catch (e) { return false; } }
+  function svImgDel(id) { try { localStorage.removeItem(svImgKey(id)); } catch (e) { /* そのまま */ } }
+  function svMakeThumb(dataUrl, w) {
+    return new Promise((res) => {
+      if (!dataUrl) { res(null); return; }
+      const im = new Image();
+      im.onload = () => { try { const k = Math.min(1, (w || 160) / im.width); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k)); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.75)); } catch (e) { res(null); } };
+      im.onerror = () => res(null);
+      im.src = dataUrl;
+    });
+  }
+  // 前の版で保存したビューの見本の画像を、あとから作る
+  function svThumbLater(id) {
+    setTimeout(async () => {
+      const st = svImgGet(id); const th = await svMakeThumb(st.img, 160); if (!th) return;
+      const list = loadSavedViews(), v = list.find((x) => x.id === id); if (!v) return;
+      v.thumb = th; storeSavedViews(list); renderSavedViewPicker(true);
+    }, 50);
   }
   function storeSavedViews(list) { try { localStorage.setItem(savedViewFileKey(), JSON.stringify(list)); return true; } catch (e) { showToast('保存できませんでした(ブラウザの保存容量が足りない可能性があります)', true); return false; } }
   function captureViewImage(maxW) {
@@ -17284,6 +17316,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     clearTimeout(btn._armT);
     const k = v.id != null ? list.findIndex((x) => x.id === v.id) : idx;
     list.splice(k >= 0 ? k : idx, 1);
+    if (v.id != null) svImgDel(v.id); // v886
     if (storeSavedViews(list)) { renderSavedViews(); renderSavedViewPicker(true); showToast('「' + (v.name || 'ビュー') + '」を削除しました'); }
   }
   // v885: 「その他」の「ビューの保存」では新規保存だけにした。保存したビューの表示・メモの閲覧と編集・上書き・画像の保存・削除は、
@@ -17309,16 +17342,16 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         const open = svpOpenId === keyOf(v, i);
         return '<div style="margin-bottom:5px; border-radius:8px;' + (open ? ' background:rgba(255,255,255,0.05); outline:1px solid rgba(255,255,255,0.18);' : '') + '">' +
           '<div style="display:flex; gap:4px; align-items:stretch;"><button type="button" data-svp-go="' + i + '" title="このビューを表示して、メモを出す" style="display:flex; gap:6px; align-items:center; flex:1; min-width:0; text-align:left; background:rgba(255,255,255,0.06); color:inherit; border:1px solid ' + (open ? 'rgba(120,220,190,0.7)' : 'rgba(255,255,255,0.12)') + '; border-radius:7px; padding:4px; cursor:pointer;">' +
-          (v.img ? '<img src="' + v.img + '" alt="" style="width:56px; height:auto; border-radius:3px; flex:none;">' : '') +
+          ((v.thumb || v.img) ? '<img src="' + (v.thumb || v.img) + '" alt="" style="width:56px; height:auto; border-radius:3px; flex:none;">' : '') +
           '<span style="min-width:0;"><span style="display:block; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + escHtml(v.name || ('ビュー' + (list.length - i))) + '</span><span style="display:block; opacity:0.7; font-size:11px;">' + escHtml(v.when || '') + (v.memo && !open ? ' ・ メモあり' : '') + '</span></span></button>' +
           '<button type="button" data-svp-del="' + i + '" title="このビューを削除" style="flex:none; background:rgba(255,255,255,0.06); color:inherit; border:1px solid rgba(255,255,255,0.12); border-radius:7px; padding:2px 6px; font-size:11px; cursor:pointer; max-width:72px; white-space:normal;">削除</button></div>' +
           (open ? '<div style="display:flex; flex-direction:column; gap:5px; padding:6px 4px 4px;">' +
             '<div style="opacity:0.75; font-size:11px;">' + escHtml(v.occName || '全体') + '</div>' +
             '<label style="display:flex; flex-direction:column; gap:2px;"><span style="opacity:0.75; font-size:11px;">名前</span><input type="text" data-svp-name="' + i + '" value="' + escHtml(v.name || '') + '" style="' + inp + ' font-weight:700;"></label>' +
             '<label style="display:flex; flex-direction:column; gap:2px;"><span style="opacity:0.75; font-size:11px;">メモ</span><textarea data-svp-memo="' + i + '" rows="4" placeholder="メモ(製造中のコメントなど)" style="' + inp + ' resize:vertical; line-height:1.5;">' + escHtml(v.memo || '') + '</textarea></label>' +
-            (v.imgs && Object.keys(v.imgs).length ? '<div style="display:flex; gap:6px; flex-wrap:wrap;">' + ['note', 'dimension', 'weld'].filter((c) => v.imgs[c]).map((c) => '<span style="display:flex; flex-direction:column; align-items:center; font-size:10px; opacity:0.85;"><img src="' + v.imgs[c] + '" alt="" style="width:64px; height:auto; border-radius:3px; cursor:pointer;" data-svp-dlc="' + i + ':' + c + '" title="' + SV_CAT_LABEL[c] + 'の画像を保存">' + SV_CAT_LABEL[c] + '</span>').join('') + '</div>' : '') +
+            ((v.hasImg || v.img) ? '<div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;"><span style="opacity:0.75; font-size:11px;">画像を保存:</span>' + ['', 'note', 'dimension', 'weld'].map((c) => '<button type="button" data-svp-dlc="' + i + ':' + c + '" style="' + sbtn + ' padding:2px 6px;" title="' + (c ? SV_CAT_LABEL[c] + 'の画像を保存します(初めてのときは作るのに少し時間がかかります)' : '保存したときの表示の画像を保存します') + '">' + (c ? SV_CAT_LABEL[c] : '今の表示') + '</button>').join('') + '</div>' : '') +
             '<div style="display:flex; gap:4px; flex-wrap:wrap;"><button type="button" data-svp-upd="' + i + '" style="' + sbtn + '" title="このビューを、今の向き・拡大・選んでいる部分・PMIの表示で上書きします(名前とメモはそのまま)">今の見え方で上書き</button>' +
-            (v.img ? '<button type="button" data-svp-dl="' + i + '" style="' + sbtn + '" title="今の表示・注記のみ・寸法のみ・溶接記号のみの画像をまとめて保存します">画像を保存</button>' : '') + '</div>' +
+            ((v.hasImg || v.img) ? '<button type="button" data-svp-dl="' + i + '" style="' + sbtn + '" title="今の表示・注記のみ・寸法のみ・溶接記号のみの画像をまとめて保存します">画像をまとめて保存</button>' : '') + '</div>' +
           '</div>' : '') + '</div>';
       }).join('');
     el.scrollTop = scrollTop;
@@ -17329,17 +17362,26 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     if (e.target.closest('[data-svp-close]')) { el.hidden = true; el.dataset.closedFor = savedViewFileKey(); return; }
     const db = e.target.closest('[data-svp-del]'); if (db) { deleteSavedViewAt(db, +db.dataset.svpDel); return; }
     const list = loadSavedViews();
-    const dc = e.target.closest('[data-svp-dlc]'); if (dc) { const [k, c] = dc.dataset.svpDlc.split(':'); const v = list[+k]; if (v && v.imgs && v.imgs[c]) svDownload(v.imgs[c], v, SV_CAT_LABEL[c]); return; }
+    const dc = e.target.closest('[data-svp-dlc]'); if (dc) {
+      const [k, c] = dc.dataset.svpDlc.split(':'); const v = list[+k]; if (!v) return;
+      const st = await svEnsureImages(v, !!c);
+      const u = c ? (st.imgs && st.imgs[c]) : st.img;
+      if (u) svDownload(u, v, c ? SV_CAT_LABEL[c] : ''); else showToast(c ? 'このビューには' + SV_CAT_LABEL[c].replace('のみ', '') + 'がありません' : '画像がありません', true);
+      return;
+    }
     const dl = e.target.closest('[data-svp-dl]'); if (dl) {
-      const v = list[+dl.dataset.svpDl]; if (v && v.img) {
-        const items = [[v.img, '']].concat(['note', 'dimension', 'weld'].filter((c) => v.imgs && v.imgs[c]).map((c) => [v.imgs[c], SV_CAT_LABEL[c]]));
-        items.forEach(([u, sfx], j) => setTimeout(() => svDownload(u, v, sfx), j * 400));
-      }
+      const v = list[+dl.dataset.svpDl]; if (!v) return;
+      const st = await svEnsureImages(v, true);
+      const items = (st.img ? [[st.img, '']] : []).concat(['note', 'dimension', 'weld'].filter((c) => st.imgs && st.imgs[c]).map((c) => [st.imgs[c], SV_CAT_LABEL[c]]));
+      items.forEach(([u, sfx], j) => setTimeout(() => svDownload(u, v, sfx), j * 400));
       return;
     }
     const up = e.target.closest('[data-svp-upd]'); if (up) {
       const k = +up.dataset.svpUpd, v = list[k]; if (!v) return;
-      const rec = currentViewRecord(); Object.assign(v, rec, { when: nowStamp() }, await captureAllViewImages(rec, 1280));
+      const rec = currentViewRecord(); const r = await captureAllViewImages(rec, 1280);
+      Object.assign(v, rec, { when: nowStamp(), thumb: r.thumb, hasImg: !!r.img }); delete v.img; delete v.imgs;
+      if (v.id == null) v.id = Date.now();
+      if (r.img) svImgSet(v.id, { img: r.img, imgs: null }); // 種類ごとの画像は、見え方が変わったので作り直す(画像を保存するときに作る)
       if (storeSavedViews(list)) { renderSavedViewPicker(true); showToast('「' + (v.name || 'ビュー') + '」を今の見え方で上書きしました'); }
       return;
     }
@@ -17403,11 +17445,23 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     await svSettle(150, 600);
     return out;
   }
+  // v886: 「ビューを保存するときがすごく遅い」。保存するときは今の表示の画像だけを作る(種類を切り替えて並べ直す、注記のみ・寸法のみ・
+  //  溶接記号のみの画像は、画像を保存するときに作る)。一覧には小さな見本の画像だけを持つ
   async function captureAllViewImages(rec, maxW) {
-    showToast('画像を作成しています(今の表示・注記のみ・寸法のみ・溶接記号のみ)…');
     const img = await captureViewImageFull(maxW);
-    const imgs = await captureViewImagesByCat(rec, maxW);
-    return { img, imgs };
+    const thumb = await svMakeThumb(img, 160);
+    return { img, thumb };
+  }
+  // 保存したビュー v の画像をそろえる(注記のみ・寸法のみ・溶接記号のみが無ければ、そのビューに移って作り、覚えておく)
+  async function svEnsureImages(v, wantCats) {
+    const st = svImgGet(v.id);
+    if (wantCats && !st.imgs) {
+      showToast('「' + (v.name || 'ビュー') + '」の注記のみ・寸法のみ・溶接記号のみの画像を作っています…');
+      await goSavedView(v);
+      st.imgs = await captureViewImagesByCat(v, 1280);
+      svImgSet(v.id, st); // 次からは作らずに使う(保存できなくても、今回はそのまま使う)
+    }
+    return st;
   }
   function svDownload(dataUrl, v, suffix) {
     const a = document.createElement('a'); a.href = dataUrl;
@@ -17473,7 +17527,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     const memoEl = document.getElementById('savedViewMemo'), nameEl = document.getElementById('savedViewName');
     const list = loadSavedViews();
     const v = Object.assign(currentViewRecord(), { id: Date.now(), name: (nameEl && nameEl.value.trim()) || ('ビュー' + (list.length + 1)), memo: memoEl ? memoEl.value : '', when: nowStamp() });
-    Object.assign(v, await captureAllViewImages(v, 1280));
+    { const r = await captureAllViewImages(v, 1280); v.thumb = r.thumb; v.hasImg = !!r.img; if (r.img && !svImgSet(v.id, { img: r.img, imgs: null })) { showToast('画像を保存できませんでした(ブラウザの保存容量が足りない可能性があります)。見え方とメモは保存します', true); v.hasImg = false; } }
     list.unshift(v);
     if (storeSavedViews(list)) { if (memoEl) memoEl.value = ''; if (nameEl) nameEl.value = ''; svpOpenId = String(v.id); renderSavedViews(); showToast('「' + v.name + '」を保存しました(次にこのファイルを開いたときも選べます)'); }
   });
