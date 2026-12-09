@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v894</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v895</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -6382,6 +6382,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         }
       }
       if (!hadGlyphGeometry && !linesAll.length) continue;
+      // v895: 線が1本もなく、塗りつぶしの四角形(三角形4枚以下)だけの注記は、文字も指示線もない空の注記(SOLIDWORKSの空の詳細アイテム)なので出さない
+      //  (全体図でモデルから離れた所に水色の「i」のように出ていた)
+      if (category === "note" && !linesAll.length && trisAll.length <= 4) continue;
 
       // value is regex-extracted from the annotation's own text label (e.g.
       // "247" out of "距離間隔6@平面10(247)") -- it must stay exactly as
