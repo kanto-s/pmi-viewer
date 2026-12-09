@@ -1212,9 +1212,9 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
           <div class="ribbon-group-controls" style="flex-direction:column; align-items:stretch; gap:6px; min-width:300px;">
             <div style="display:flex; gap:6px;">
               <input type="text" id="savedViewName" placeholder="ビューの名前(例: 溶接部の確認)" style="flex:1; min-width:0; padding:5px 8px; border-radius:6px; border:1px solid rgba(0,0,0,0.25); font-size:13px;">
-              <button type="button" id="saveViewBtn" class="btn btn-ghost-label" title="今の向き・拡大・選んでいる部分を、画像とメモと一緒に新しく保存します(このブラウザに、ファイルごとに保存。いくつでも保存できます)">新規保存</button>
+              <button type="button" id="saveViewBtn" class="btn btn-ghost-label" title="今の向き・拡大・選んでいる部分・PMIの表示を、画像と一緒に新しく保存します(このブラウザに、ファイルごとに保存。いくつでも保存できます)。メモは保存したあと、一覧の欄に書けます">新規保存</button>
             </div>
-            <input type="text" id="savedViewMemo" placeholder="メモ(製造中のコメントなど)" style="min-width:0; padding:5px 8px; border-radius:6px; border:1px solid rgba(0,0,0,0.25); font-size:13px;">
+            <!-- v884: 上のメモ欄はなくした(入力欄が2か所あって分かりにくいため)。メモは保存したあと、一覧の各ビューの欄に書く -->
             <div id="savedViewList" style="display:flex; flex-direction:column; gap:6px; max-height:300px; overflow:auto;"></div>
           </div>
           <span class="ribbon-group-label">ビューの保存・メモ</span>
@@ -1268,7 +1268,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v883</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v884</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17289,7 +17289,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   function renderSavedViews() {
     const box = document.getElementById('savedViewList'); if (!box) return;
     const list = loadSavedViews();
-    if (!list.length) { box.innerHTML = '<div style="font-size:12px; opacity:0.7;">保存したビューはまだありません。名前を入れて「新規保存」を押すと、今の見え方を保存します。</div>'; renderSavedViewPicker(false); return; }
+    if (!list.length) { box.innerHTML = '<div style="font-size:12px; opacity:0.7;">保存したビューはまだありません。名前を入れて「新規保存」を押すと、今の見え方を保存します。メモは保存したあと、ここに出る欄に書けます。</div>'; renderSavedViewPicker(false); return; }
     box.innerHTML = list.map((v, i) => '<div class="sv-item" style="display:flex; gap:8px; align-items:flex-start; padding:5px; border-radius:8px; background:rgba(0,0,0,0.06);">' +
       (v.img ? '<img src="' + v.img + '" alt="" style="width:110px; height:auto; border-radius:4px; cursor:pointer; flex:none;" data-sv-go="' + i + '" title="このビューを表示">' : '') +
       '<div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;">' +
