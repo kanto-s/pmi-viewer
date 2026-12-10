@@ -1277,7 +1277,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v901</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v902</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -17848,6 +17848,37 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     return m === 'dim' ? { dimension: true, note: false, weld: false } : m === 'all' ? { dimension: true, note: true, weld: true } : { dimension: false, note: true, weld: true };
   }
   // v792: 注記と溶接記号を自動で分けて出す(記号が多すぎて、同時に出すと文字が読めない大きさになるとき)
+  // v902: 「重なりがある」(80Aで注記と溶接記号を同時に一斉表示したとき、iPadなどの画面)。注記と溶接記号を種類ごとの四角形に並べたあと、
+  //  実際に描いた指示線どうしが交差している(外側の注記の指示線が、内側の溶接記号の指示線を横切る)ときは、自動で種類ごとに分けて出す
+  //  (自分で両方を選んだときは、そのまま出す)
+  function saDomCrossCheckLater(again) {
+    const tg = window.__saToggleT || 0;
+    clearTimeout(window.__saXT);
+    window.__saXT = setTimeout(() => {
+      try {
+        if (document.body.classList.contains('sa-pending') || window.__lcJob) { saDomCrossCheckLater(again); return; } // 並べ終わってから確かめる
+        if (!showAllAtOnce || window.__saUserCombo || window.__saSplitOn || (window.__saToggleT || 0) !== tg || isUserViewMoving(performance.now())) return;
+        if (!visibleCategories.has('note') || !visibleCategories.has('weld')) return;
+        const svg = document.getElementById('declutterLines'); if (!svg) return;
+        const polys = [];
+        for (const l of svg.querySelectorAll('line,polyline')) {
+          if (l.style.display === 'none' || l.style.visibility === 'hidden' || l.getAttribute('visibility') === 'hidden') continue;
+          let pts = [];
+          if (l.tagName === 'line') pts = [[+l.getAttribute('x1'), +l.getAttribute('y1')], [+l.getAttribute('x2'), +l.getAttribute('y2')]];
+          else pts = (l.getAttribute('points') || '').trim().split(/\s+/).map((p) => p.split(',').map(Number));
+          if (pts.length > 1 && pts.every((p) => isFinite(p[0]) && isFinite(p[1]))) polys.push(pts);
+        }
+        const o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        const X = (a, b, c, d) => o(a, b, c) * o(a, b, d) < -1e-3 && o(c, d, a) * o(c, d, b) < -1e-3;
+        let n = 0;
+        for (let i = 0; i < polys.length && n === 0; i++) for (let j = i + 1; j < polys.length && n === 0; j++) {
+          const A = polys[i], B = polys[j];
+          for (let a = 0; a + 1 < A.length && n === 0; a++) for (let b = 0; b + 1 < B.length; b++) if (X(A[a], A[a + 1], B[b], B[b + 1])) { n++; break; }
+        }
+        if (n > 0) { if (again) saAutoSplit(); else saDomCrossCheckLater(true); } // 描き終わった後(もう一度確かめても交差しているとき)だけ分ける
+      } catch (e) { /* そのまま */ }
+    }, again ? 1500 : 800);
+  }
   function saAutoSplit() {
     if (window.__saSplitOn) return false;
     const cur = showAllAtOnce ? saCatState() : saModeCats(window.__saMode || 'sym'); // v793
@@ -30327,7 +30358,8 @@ pmi._lineFarPoint = null;
             return;
           }
           // v817(案2-B): 並べた結果を出す(partial: 探している途中の一番よい並び。置けなかった記号は出さずに、次のコマ以降も探し続ける)
-          function applyLcPick(P, partial, ring) { // v855: ring = 種類ごとの四角形に並べた結果
+          function applyLcPick(P, partial, ring) {
+            if (ring && !partial) saDomCrossCheckLater(); // v902 // v855: ring = 種類ごとの四角形に並べた結果
             for (let i = 0; i < items.length; i++) {
               const it = items[i], q = P[i];
               if (!q) { const a = window.__saAbsC && window.__saAbsC.get(it.p.id); if (a && !window.__lcShowPartial && !partial) { it.C = { x: a.x, y: a.y }; it.S = it.C; it._eBend = null; it._ePort = null; } else it.C = null; continue; } // 置けなかった記号は、前に置いた位置のまま(出さないよりよい)
@@ -38226,7 +38258,9 @@ pmi._lineFarPoint = null;
     // v567: 寸法の表示・非表示の保持(DIM_HOLD_MS)が終わるまでは描き続ける。以前は保持の途中で描くのを
     // やめてしまい、消えるはずの寸法補助線が照合番号に重なったまま残ることがあった(マウスを動かすと消えた)。
     if (pmiList.some((q) => q._dimHoldShow || q._dimHoldHide || q._ghost)) markRenderActive(120);
-    if (!pmiGeometryDirty && performance.now() > renderActiveUntil && performance.now() > declutterSettleUntil) {
+    // v902: 「重なりがある」。一斉表示で並べ直しを頼んだ(lastDeclutterStateKey を空にした)まま描き直しが止まると、並べ直しが行われず、
+    //  大きさを戻しただけの記号が重なったまま残っていた(遅い端末で起きやすい)。並べ直しが済むまでは描き続ける
+    if (!pmiGeometryDirty && performance.now() > renderActiveUntil && performance.now() > declutterSettleUntil && !(showAllAtOnce && lastDeclutterStateKey === null)) {
       requestAnimationFrame(render);
       return;
     }
