@@ -1276,7 +1276,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v898</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v899</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -13750,6 +13750,18 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   function parentDimKept(pmi, idx) { // 親のSTEPの寸法で、サブアセンブリのSTEPに同じ寸法があるもの(サブアセンブリを選んでいても出す)
     return pmi._subOcc == null && pmi.category === 'dimension' && idx >= 0 && dimTwins().par.has(pmi.id);
   }
+  // v899: 「雑用水管系統を選んだときは、各々(サブアセンブリのSTEP)の寸法ではなく、親アセンブリに付いている寸法を出す」。
+  //  選んだアセンブリ自身にはSTEPが無く(親のSTEPの中のまとまり)、中にサブアセンブリのSTEPを持つときは、寸法だけ親のSTEPのものを出す
+  //  (注記・溶接記号はこれまでどおり)
+  let occNoStepGrpCache = null;
+  function occIsGroupNoStep(idx) {
+    if (idx == null || idx < 0 || !occNodes.length || !occNodes[idx] || occNodes[idx].parent < 0) return false;
+    if (!subStepsLoaded() || subStepByOcc.has(idx) || occIsLeafPart(idx)) return false;
+    if (!occNoStepGrpCache || occNoStepGrpCache.nodes !== occNodes || occNoStepGrpCache.n !== subStepByOcc.size) occNoStepGrpCache = { nodes: occNodes, n: subStepByOcc.size, m: new Map() };
+    let v = occNoStepGrpCache.m.get(idx);
+    if (v == null) { v = false; for (const k of subStepByOcc.keys()) if (k !== idx && isOccWithin(k, idx)) { v = true; break; } occNoStepGrpCache.m.set(idx, v); }
+    return v;
+  }
   function occPmiVisible(pmi) {
     // v702: カッティングリストの長さの寸法は、その部品(配管)を選んだときだけ表示する
     // v705: その配管を含むサブアセンブリ(80A-汚水供給管など)を選んだときも表示する(実際に寸法が付いて見えるように)
@@ -13765,6 +13777,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // 最上位を選んでいるときは、親のSTEPのPMIだけを表示する。
     if (pmi._subOcc != null) {
       if (subDimSuperseded(pmi)) return false; // v816
+      if (pmi.category === 'dimension' && occView !== 'all' && occIsGroupNoStep(occSelected)) return false; // v899: STEPの無いまとまりを選んでいるときは、サブアセンブリのSTEPの寸法は出さない
       if (occSelected < 0 || !occNodes.length || occNodes[occSelected].parent < 0 || occView === 'all') return false; // v558
       if (occIsLeafPart(occSelected) && pmi.category === 'dimension') return !leafHasCutDim(occSelected) && dimMeasuresOnlyLeaf(pmi, occSelected); // v890: 配管の長さの寸法があるときはそれだけ / v861: その部品だけを測っている寸法だけ: 配管の長さの中に並ぶ寸法も出す
       if (pmiBelongsToOcc(pmi, occSelected)) return true;
@@ -13780,6 +13793,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     // v660: 個別の部品(配管など)を選んだときは、その部品がサブアセンブリのSTEPの範囲の中にあるときだけ
     // 親のPMIを隠す(範囲の外の部品なら、親のSTEPのPMIのうち、その部品に関連するものを表示する)
     const leafSel = occIsLeafPart(occSelected);
+    if (pmi.category === 'dimension' && occIsGroupNoStep(occSelected)) return pmiBelongsToOcc(pmi, occSelected); // v899: 親のSTEPの寸法のうち、選んだまとまりのもの
     if (subStepsLoaded() && !(leafSel && !occCoveredBySubStep(occSelected)) && !(leafSel && pmi.category === 'weld') && !parentDimKept(pmi, occSelected)) return false; // v816: 全体図に入っている寸法は出す
     if (leafSel && pmi.category === 'dimension') return !leafHasCutDim(occSelected) && dimMeasuresOnlyLeaf(pmi, occSelected); // v890 / v861: 部品を選んでいるときは、その部品だけを測っている寸法だけ
     return pmiBelongsToOcc(pmi, occSelected) || (leafSel && pmiRelatedToOcc(pmi, occSelected));
@@ -13800,6 +13814,8 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       if (pmi._elbowX) { if (idx === pmi._elbowLeaf) { c.dimension++; c.total++; } continue; } // v749
       if (pmi._joinWeld) { if (joinWeldVisibleFor(pmi, idx)) { c.weld++; c.total++; } continue; } // v856
       if (pmi._cutLeaf != null) { if (pmi._cutLeaf === idx && pmi._cutVariant === 'a') { c[pmi.category] = (c[pmi.category] || 0) + 1; c.total++; } continue; } // v702
+      const grpDim = pmi.category === 'dimension' && occIsGroupNoStep(idx); // v899
+      if (grpDim) { if (pmi._subOcc != null || !pmiBelongsToOcc(pmi, idx)) continue; c.dimension++; c.total++; continue; }
       if (leafSel && pmi.category === 'dimension') { if (leafHasCutDim(idx) || !dimMeasuresOnlyLeaf(pmi, idx)) continue; } // v890 / v861
       else if (!pmiBelongsToOcc(pmi, idx) && !(leafSel && pmiRelatedToOcc(pmi, idx))) continue;
       // v422: 親のSTEPのPMIは表示しないので、件数にも含めない
@@ -13996,6 +14012,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
         ? ss.fileName + (folderLoadInfo.loadedOcc && !folderLoadInfo.loadedOcc.has(occSelected) ? '(読み込み中…' : '(このSTEPのPMIのみ表示中') + (ss.via === 'structure' ? '・構成の一致で対応' : '') + ')'
         : cov != null
           ? '「' + occDisplayName(occNodes[cov]) + '」のSTEP(' + subStepByOcc.get(cov).fileName + ')に含まれる'
+          : occIsGroupNoStep(occSelected) ? 'なし(寸法は親アセンブリのSTEPのものを表示)' // v899
           : 'なし(親のSTEPのPMIは表示しません)';
       ssRow.hidden = false;
     } else {
