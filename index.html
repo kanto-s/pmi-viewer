@@ -1219,6 +1219,14 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
           </div>
           <span class="ribbon-group-label">ビューの保存</span>
         </div>
+        <!-- v898: 手で動かした寸法の位置を、1つ前に戻す・すべて元に戻す -->
+        <div class="ribbon-group" id="dimUndoPanel">
+          <div class="ribbon-group-controls" style="flex-direction:row; gap:6px;">
+            <button type="button" id="dimUndoBtn" class="btn btn-ghost-label" title="最後に手で動かした寸法の位置を、動かす前に戻します" disabled>1つ戻る</button>
+            <button type="button" id="dimResetAllBtn" class="btn btn-ghost-label" title="手で動かした寸法の位置を、すべて元の位置に戻します">すべて元に戻す</button>
+          </div>
+          <span class="ribbon-group-label">寸法の位置</span>
+        </div>
         <div class="ribbon-group" id="sizePanel">
           <div class="ribbon-group-controls">
             <label class="size-slider-row">
@@ -1268,7 +1276,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v897</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v898</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -11508,6 +11516,51 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
   //  寸法線(とその延長)に沿って動かせるようにする(PMI一覧の「表示位置」の調整と同じ仕組み。「位置リセット」で元に戻る)。
   //  ボタンは増やさない。選んでいない寸法の上のドラッグは、これまでどおりモデルの回転(タッチでは寸法なぞり)
   let dimDirect = null; // { id, pid, x, y, moved }
+  // v898: 「寸法の表示位置を手で動かしたあと、元に戻したいこともある」。ドラッグ1回ごとに、動かす前の位置(寸法線ごとのずれ・
+  //  寸法線に沿ったずれ・表示位置の調整)を覚えておき、「1つ戻る」で新しい順に戻す。「すべて元に戻す」は手で動かした寸法を全部元の位置へ
+  let dimUndoStack = [];
+  function dimPosSnap(id) {
+    const k = String(id);
+    try { userDimShiftEnsure(); userDimAlongEnsure(); } catch (e) { /* そのまま */ }
+    const sh = userDimShifts.get(k), po = Map.prototype.get.call(posOffsets, id);
+    return { id, file: (() => { try { return savedViewFileKey(); } catch (e) { return null; } })(), shift: sh ? sh.slice() : null, along: userDimAlong.has(k) ? userDimAlong.get(k) : null, pos: po ? { x: po.x, y: po.y, z: po.z } : null };
+  }
+  function dimPosRefresh(p) {
+    if (p) { p._userShiftMoved = true; p._jisExtCache = null; try { rebuildPmiLineBuffer(p); } catch (e) { /* そのまま */ } }
+    lastDeclutterStateKey = null; showAllLockKey = null; markRenderActive(400);
+  }
+  function updateDimUndoBtn() {
+    const b = document.getElementById('dimUndoBtn'); if (!b) return;
+    b.disabled = !dimUndoStack.length;
+    b.textContent = dimUndoStack.length ? '1つ戻る(' + dimUndoStack.length + ')' : '1つ戻る';
+  }
+  function dimUndoOne() {
+    let cur = null; try { cur = savedViewFileKey(); } catch (e) { cur = null; }
+    while (dimUndoStack.length && dimUndoStack[dimUndoStack.length - 1].file !== cur) dimUndoStack.pop(); // ほかのファイルで動かした分は戻さない
+    const s = dimUndoStack.pop();
+    if (!s) { updateDimUndoBtn(); showToast('戻せる寸法の移動はありません。', true); return; }
+    userDimShiftEnsure(); userDimAlongEnsure();
+    const k = String(s.id);
+    if (s.shift) userDimShifts.set(k, s.shift.slice()); else userDimShifts.delete(k);
+    if (s.along != null) userDimAlong.set(k, s.along); else userDimAlong.delete(k);
+    if (s.pos) posOffsets.set(s.id, { x: s.pos.x, y: s.pos.y, z: s.pos.z }); else posOffsets.delete(s.id);
+    userDimShiftSave(); userDimAlongSave();
+    dimPosRefresh(pmiList.find((q) => q.id === s.id));
+    updateDimUndoBtn();
+  }
+  function dimResetAll() {
+    userDimShiftEnsure(); userDimAlongEnsure();
+    let n = userDimShifts.size + userDimAlong.size;
+    for (const id of [...posOffsets.keys()]) { const q = pmiList.find((x) => x.id === id); if (q && q.category === 'dimension') { posOffsets.delete(id); n++; } }
+    dimUndoStack = []; updateDimUndoBtn();
+    if (!n) { showToast('手で動かした寸法はありません。', true); return; }
+    userDimShifts = new Map(); userDimShiftSave(); userDimAlong = new Map(); userDimAlongSave();
+    for (const q of pmiList) if (q.category === 'dimension') { q._jisExtCache = null; try { rebuildPmiLineBuffer(q); } catch (e) { /* そのまま */ } }
+    dimPosRefresh(null);
+    showToast('寸法の位置をすべて元に戻しました。', false);
+  }
+  document.getElementById('dimUndoBtn').addEventListener('click', dimUndoOne);
+  document.getElementById('dimResetAllBtn').addEventListener('click', dimResetAll);
   function dimDirectDragHit(cx, cy, touch) {
     if (editPosMode || !selectedId) return null;
     const p = pmiList.find((q) => q.id === selectedId);
@@ -11591,7 +11644,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       const dp = dimDirectDragHit(e.clientX, e.clientY, e.pointerType !== 'mouse');
       if (dp) {
         try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* そのまま */ }
-        dimDirect = { id: dp.id, pid: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false };
+        dimDirect = { id: dp.id, pid: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, before: dimPosSnap(dp.id) }; // v898: 動かす前の位置(「1つ戻る」用)
         hideGestureHint(); if (canvas._dimGrab) canvas.style.cursor = 'grabbing';
         e.preventDefault(); return;
       }
@@ -11687,7 +11740,10 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
       const dd = dimDirect; dimDirect = null;
       if (canvas._dimGrab) canvas.style.cursor = 'grab';
       if (!dd.moved) { if (e.pointerType !== 'mouse') touchTap(e.clientX, e.clientY); else handleTap(e.clientX, e.clientY); }
-      else if (!window.__dimDirectToldOnce) { window.__dimDirectToldOnce = true; try { showToast('寸法を動かしました(PMI一覧の「位置リセット」で元に戻せます)'); } catch (err) { /* そのまま */ } }
+      else {
+        if (dd.before) { dimUndoStack.push(dd.before); if (dimUndoStack.length > 200) dimUndoStack.shift(); updateDimUndoBtn(); } // v898
+        if (!window.__dimDirectToldOnce) { window.__dimDirectToldOnce = true; try { showToast('寸法を動かしました(「その他」の「1つ戻る」「すべて元に戻す」で元に戻せます)'); } catch (err) { /* そのまま */ } }
+      }
       return;
     }
     if (e.pointerId === dimScrubPointerId || dimScrubTimer) endDimScrub(); // v381
@@ -18261,6 +18317,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     userDimAlongEnsure(); // v896: 寸法線に沿って動かした寸法値も元に戻す
     if (posOffsets.size === 0 && lineEndOffsets.size === 0 && userDimShifts.size === 0 && userDimAlong.size === 0) { showToast('調整済みの表示位置はまだありません。', true); return; }
     userDimShifts = new Map(); userDimShiftSave(); userDimAlong = new Map(); userDimAlongSave();
+    dimUndoStack = []; updateDimUndoBtn(); // v898
     posOffsets = planeSafeOffsets(new Map()); // v892
     lineEndOffsets = new Map();
     for (const pmi of pmiList) rebuildPmiLineBuffer(pmi);
@@ -18667,6 +18724,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
     weldNotes = new Map();
     posOffsets = planeSafeOffsets(new Map()); // v892
     lineEndOffsets = new Map();
+    try { dimUndoStack = []; updateDimUndoBtn(); } catch (e) { /* 起動前 */ } // v898
     }
     currentSourceFile = pmiData.sourceFile || null;
 
