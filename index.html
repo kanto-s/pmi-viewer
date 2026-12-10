@@ -1277,7 +1277,7 @@ body.sa-pending::after { content: 'PMIの置き場所を計算中…'; position:
        ファイルではなく古い表示のままのタブ/キャッシュを見ていることが原因
        なため)。オフラインApp版ではsw.jsのCACHE_VERSIONと、単体HTML版では
        ビルド日時と、必ず同じ値にそろえて更新すること。 -->
-  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v904</div>
+  <div id="buildBadge" style="position:fixed; left:10px; bottom:8px; z-index:60; font-size:10.5px; font-family:var(--font-mono); color:rgba(255,255,255,0.32); pointer-events:none; user-select:none;">build v905</div>
   <!-- v542: 座標軸の向きの表示(SOLIDWORKSの参照トライアドと同様)。モデルと一緒に回り、
        X(赤)・Y(緑)・Z(青)がいまどちらを向いているかを示す。座標はSTEPファイル(CAD)の座標系。 -->
   <svg id="axisTriad" width="96" height="96" viewBox="-48 -48 96 96" aria-hidden="true"
@@ -24723,6 +24723,10 @@ pmi._lineFarPoint = null;
   let perimeterCache = null;
   let saZoom = 1, saZoomRefScale = 0; // v602: 一斉表示で全部を重ならずに置くための、番号・記号の縮小率
   const SA_ZOOM_MIN = 0.72; // v608: 段階は 1 → 0.85 → 0.72 の3つまで
+  // v905: 「iPadで注記の文字が見えない(小さすぎて読めない)」。指示線の長さをそろえる並べ方で縮めてよい下限を、文字約8pxから約10pxにした
+  //  (v902で並べ直しが最後まで進むようになり、iPadなどの画面では下限の約8pxまで縮んでいた)。約10pxで置けない記号があるときは、
+  //  これまでどおり四角形の並べ方(重なり・交差0)にする
+  const SA_SHORT_MIN_PX = 10;
   function setSaZoom(z) { if (window.__saShortMode && z < (window.__saReadZ || 1)) z = (window.__saReadZ || 1); /* v779: 指示線の長さをそろえる並べ方では、文字が約8px(読める大きさ)より小さくは縮めない(v774では全く縮めず、狭い画面で記号が重なっていた) */ saZoom = z; document.body.style.setProperty('--sa-zoom', String(z)); perimeterCache = null; try { for (const t of document.querySelectorAll('.pmi-tag.is-note-box, .pmi-tag.is-note-outlined')) t._sqFitDone = false; } catch (e) {} } // v685: 大きさを変えたら四角い枠を測り直す
   let saHistory = [], saLocked = false, saRefRot = null; // v602: 段階ごとの結果(置けなかった数)。いちばん良かった段階に戻すため
   let perimeterRingWon = 0, perimeterConfCount = 0;
@@ -30937,7 +30941,7 @@ pmi._lineFarPoint = null;
           { // 記号の文字が約5pxより小さくならない倍率
             let zText = 0.12;
             try { const t0 = document.querySelector('body.showall-on .pmi-marker.is-note .pmi-tag, body.showall-on .pmi-marker.is-weld .pmi-tag'); if (t0) { const fs = parseFloat(getComputedStyle(t0).fontSize) || 14; zText = Math.min(1, 5 / fs); } } catch (e) {}
-            let zRead = 1; try { const hs = items.map((it) => it.g && it.g.h).filter((h) => h > 0).sort((a, b) => a - b); if (hs.length) { const hBase = hs[hs.length >> 1] / Math.max(0.05, saZoom); zRead = Math.min(1, 8 / Math.max(1, hBase * 0.62)); } } catch (e) { zRead = 1; }
+            let zRead = 1; try { const hs = items.map((it) => it.g && it.g.h).filter((h) => h > 0).sort((a, b) => a - b); if (hs.length) { const hBase = hs[hs.length >> 1] / Math.max(0.05, saZoom); zRead = Math.min(1, SA_SHORT_MIN_PX / Math.max(1, hBase * 0.62)); } } catch (e) { zRead = 1; }
             window.__saReadZ = zRead; void zText;
             const ZMIN_FAIL = zRead, ZMIN_LONG = zRead; // v779: 置けない記号があるときは、文字が約8pxになるまで縮めて並べ直す
             const tooLong = false; // 凸包の外に置くので、延ばした記号が多いのは当たり前(縮める理由にしない)
